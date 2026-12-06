@@ -234,7 +234,7 @@ class DoubanDataSource(
     private suspend fun enrichHeroBackdrops(items: List<MediaItem>, count: Int, fallbackKind: String): List<MediaItem> = coroutineScope {
         items.mapIndexed { index, item ->
             async(Dispatchers.IO) {
-                if (index >= count || item.backdrop != null) return@async item
+                if (index >= count) return@async item
                 try {
                     val rawId = Normalize.subjectId(item.id)
                     val kind = store.get(item.id)?.kind ?: fallbackKind
@@ -242,7 +242,7 @@ class DoubanDataSource(
                         Normalize.requiredArray(it, "photos")
                         it
                     })
-                    val backdrop = Normalize.landscapePhoto(photos) ?: return@async item
+                    val backdrop = Normalize.landscapePhotos(photos).firstOrNull() ?: return@async item
                     val updated = item.copy(backdrop = backdrop)
                     store.get(item.id)?.let { existing ->
                         store.set(listOf(Normalized(existing.item.copy(backdrop = backdrop), existing.kind, existing.totalEpisodes, existing.tags, existing.aliases)))
@@ -505,8 +505,8 @@ class DoubanDataSource(
                     throw cancelled
                 } catch (_: Exception) { emptyList() }
                 val random = kotlin.random.Random(day.hashCode())
-                val choices = (popular.shuffled(random) + DoubanCollections.presets.shuffled(random))
-                    .distinctBy { it.key }.take(6)
+                val choices = (popular.shuffled(random).take(4) + DoubanCollections.presets.shuffled(random).take(4))
+                    .distinctBy { it.key }
                 val rows = ArrayList<DailyCollection>()
                 for (spec in choices) {
                     if (rows.size == 3) break
@@ -534,7 +534,7 @@ class DoubanDataSource(
         require(DoubanCollections.valid(spec.id, spec.userList) && offset in 0..10000)
         val size = 12
         val params = linkedMapOf("start" to offset.toString(), "count" to size.toString(),
-            "items_only" to "1", "for_mobile" to "1")
+            "items_only" to "1", "for_mobile" to "1", "updated_at" to "", "type_tag" to "")
         if (spec.id == "EC7I7ZDRA" && !spec.userList) params["type"] = "rank"
         val path = if (spec.userList) "doulist/${spec.id}/items" else "subject_collection/${spec.id}/items"
         val field = if (spec.userList) "items" else "subject_collection_items"
@@ -552,13 +552,20 @@ class DoubanDataSource(
             val kind = Json.text(target["type"]) ?: Json.text(row["target_type"]) ?: Json.text(row["type"])
             if (spec.userList && kind != "movie" && kind != "tv") continue
             val fallback = if (kind == "tv") "tv" else "movie"
-            val norm = Normalize.normalize(if (target.isNotEmpty()) target else row, fallback)
-            if (norm != null) {
+            if (spec.userList) {
+                // Doulist row.id identifies the list entry, not the movie. Never use it as a subject ID.
+                val targetId = row["target_id"]?.toString()?.takeIf { Regex("[0-9]{1,16}").matches(it) }
+                val norm = if (target.isNotEmpty()) Normalize.normalize(target, fallback) else null
+                if (norm != null && (targetId == null || norm.item.id == "db-$targetId")) {
+                    normalized.add(norm)
+                    order.add(norm.item.id)
+                } else if (target.isEmpty() && targetId != null) {
+                    order.add("db-$targetId")
+                }
+            } else {
+                val norm = Normalize.normalize(row, fallback) ?: continue
                 normalized.add(norm)
                 order.add(norm.item.id)
-            } else if (spec.userList && target.isEmpty()) {
-                val id = row["target_id"]?.toString()?.takeIf { Regex("[0-9]{1,16}").matches(it) } ?: continue
-                order.add("db-$id")
             }
         }
         keep(normalized)
