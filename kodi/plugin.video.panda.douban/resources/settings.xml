@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<settings version="1">
+  <section id="plugin.video.panda.douban">
+    <category id="art" label="32000">
+      <group id="1">
+        <setting id="tmdb_key" type="string" label="32001" help="32002">
+          <level>0</level><default></default>
+          <constraints><allowempty>true</allowempty></constraints>
+          <control type="edit" format="string"><heading>32001</heading><hidden>true</hidden></control>
+        </setting>
+      </group>
+    </category>
+  </section>
+</settings>
