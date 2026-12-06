@@ -376,7 +376,8 @@ class DoubanDataSource(
     private fun buildFeed(lists: Map<String, List<MediaItem>>, heroMovies: List<MediaItem>): HomeFeed {
         val tv = lists["tv"] ?: emptyList()
         val movies = lists["movies"] ?: emptyList()
-        val hero = (tv.take(3) + heroMovies.take(2)).filter { it.poster != null || it.backdrop != null }
+        val hero = (tv.take(3) + heroMovies.take(2) + lists["tvRank"].orEmpty() + lists["movieRank"].orEmpty() + tv + movies)
+            .filter { it.poster != null || it.backdrop != null }.distinctBy { it.id }.take(5)
         val boards = listOf(
             RankBoard(Copy.Data.RANK_TV, MediaType.TV, lists["tvRank"] ?: emptyList()),
             RankBoard(Copy.Data.RANK_MOVIE, MediaType.MOVIE, lists["movieRank"] ?: emptyList()),
