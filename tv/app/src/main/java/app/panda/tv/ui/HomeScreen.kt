@@ -137,7 +137,10 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
     }
 
     override fun dispatchRemoteKey(event: KeyEvent): Boolean {
-        if (event.action == KeyEvent.ACTION_DOWN && homeList.hasFocus()) anchorHero = false
+        if (event.action == KeyEvent.ACTION_DOWN && homeList.hasFocus()) {
+            anchorHero = false
+            lastHeroKeyAt = android.os.SystemClock.uptimeMillis()
+        }
         return false
     }
 
@@ -152,6 +155,9 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
     private var artworkJob: Job? = null
     private var collectionsJob: Job? = null
     private var collections: List<DailyCollection> = emptyList()
+    private var collectionsLoading = false
+    private val enhancedArtwork = HashMap<String, String>()
+    private var lastHeroKeyAt = 0L
     private var artworkGeneration = 0
     private var visible = false
     private var destroyed = false
@@ -202,7 +208,7 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
                 val holder = activeHeroHolder
                 if (visible && holder != null && holder.itemView.isAttachedToWindow &&
                     holder.itemView.hasWindowFocus() && (holder.itemView.hasFocus() || !homeList.hasFocus()) && browsePreview == null && homeList.scrollState == RecyclerView.SCROLL_STATE_IDLE &&
-                    TvMotion.enabled(ctx)
+                    android.os.SystemClock.uptimeMillis() - lastHeroKeyAt >= 5_000L
                 ) {
                     holder.advanceReadyHero()
                 }
@@ -237,18 +243,24 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
         }
     }
 
-    private fun refreshCollections() {
-        collectionsJob?.cancel()
+    private fun refreshCollections(force: Boolean = false) {
+        if (collectionsJob?.isActive == true) return
+        collectionsLoading = true
+        if (homeList.parent != null) syncBlocks()
         collectionsJob = scope.launch {
             try {
-                val rows = nav.app.douban.dailyCollections { cached ->
+                val rows = nav.app.douban.dailyCollections(force = force) { cached ->
                     scope.launch {
-                        if (visible && !destroyed) { collections = cached; syncBlocks() }
+                        if (visible && !destroyed) { collections = cached; if (homeList.parent == null && cached.isNotEmpty()) showFeed() else syncBlocks() }
                     }
                 }
-                if (visible && !destroyed) { collections = rows; syncBlocks() }
+                if (visible && !destroyed) { collections = rows; if (homeList.parent == null && rows.isNotEmpty()) showFeed() else syncBlocks() }
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-            catch (_: Exception) { /* Optional recommendations must never fail Home. */ }
+            catch (_: Exception) { /* Keep cached rows. */ }
+            finally {
+                collectionsLoading = false
+                if (visible && !destroyed) syncBlocks()
+            }
         }
     }
 
@@ -324,22 +336,25 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
     }
 
     private fun enhanceArtwork() {
-        if (!visible || destroyed || !nav.app.artwork.enabled()) return
+        if (!visible || destroyed) return
         val items = feed?.hero.orEmpty()
         if (items.isEmpty()) return
         artworkJob?.cancel()
         val generation = ++artworkGeneration
         artworkJob = scope.launch {
             for (item in items) {
-                val url = nav.app.artwork.backdrop(item) ?: continue
+                val url = enhancedArtwork[item.id] ?: (if (nav.app.artwork.enabled()) nav.app.artwork.backdrop(item) else null)
+                    ?: (if (item.backdrop == null) nav.app.douban.landscapeGallery(item).firstOrNull() else null)
+                    ?: continue
                 if (generation != artworkGeneration || destroyed || !visible) return@launch
+                enhancedArtwork[item.id] = url
                 activeHeroHolder?.upgradeArtwork(item.id, url)
             }
         }
     }
 
     private fun syncBlocks() {
-        val current = feed ?: return
+        val current = feed ?: HomeFeed(emptyList(), emptyList())
         val next = ArrayList<HomeBlock>()
         val barHeight = Theme.dp(ctx, 64) + (m.safeV - Theme.dp(ctx, 11)).coerceAtLeast(0)
         val padTop = if (current.hero.isEmpty() && !Theme.isArctic) barHeight else 0
@@ -347,26 +362,11 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
         if (current.hero.isNotEmpty()) {
             next.add(HomeBlock.Hero(current.hero))
         }
-        for (s in current.shelves) {
-            when (s) {
-                is Shelf.ContinueShelf -> if (continuePairs.isNotEmpty()) {
-                    val sig = continuePairs.joinToString("|") {
-                        "${it.first.id}:${it.first.episodes ?: 0}:${it.second.episode}:${it.second.position.toInt()}"
-                    }
-                    next.add(HomeBlock.Continue(continuePairs, sig))
-                }
-                is Shelf.RowShelf -> if (s.items.isNotEmpty()) {
-                    next.add(HomeBlock.Row(s))
-                }
-                is Shelf.RankShelf -> if (s.boards.isNotEmpty()) {
-                    next.add(HomeBlock.Rank(s.boards))
-                }
-            }
-        }
-        // Append editorial lists without moving the currently focused regular shelves.
+        // Home is a collection discovery page. Categories and history remain in navigation.
         for (collection in collections) {
-            next.add(HomeBlock.Collection(collection))
+            if (collection.items.isNotEmpty()) next.add(HomeBlock.Collection(collection))
         }
+        if (collections.size < 6) next.add(HomeBlock.CollectionStatus(collectionsLoading, collections.size))
         homeAdapter.submit(next)
         restoreShelf?.let { key ->
             val index = next.indexOfFirst { it.key == key }
@@ -403,8 +403,14 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
 
         data class Collection(val collection: DailyCollection) : HomeBlock {
             override val key: String = "collection-" + collection.spec.key
-            override val viewType: Int = TYPE_SHELF_WIDE
+            override val viewType: Int = TYPE_SHELF_POSTER
             override fun sameContent(other: HomeBlock): Boolean = other is Collection && other.collection == collection
+        }
+
+        data class CollectionStatus(val loading: Boolean, val count: Int) : HomeBlock {
+            override val key: String = "collections-status"
+            override val viewType: Int = TYPE_COLLECTION_STATUS
+            override fun sameContent(other: HomeBlock): Boolean = this == other
         }
 
         data class Rank(val boards: List<RankBoard>) : HomeBlock {
@@ -447,6 +453,7 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
                 TYPE_HERO -> HeroViewHolder()
                 TYPE_SHELF_WIDE -> ShelfViewHolder(wide = true)
                 TYPE_SHELF_POSTER -> ShelfViewHolder(wide = false)
+                TYPE_COLLECTION_STATUS -> CollectionStatusHolder()
                 else -> RankViewHolder()
             }
         }
@@ -466,6 +473,7 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
                 holder is ShelfViewHolder && block is HomeBlock.Row -> holder.bindShelf(block.shelf)
                 holder is ShelfViewHolder && block is HomeBlock.Collection -> holder.bindCollection(block.collection)
                 holder is RankViewHolder && block is HomeBlock.Rank -> holder.bind(block.boards)
+                holder is CollectionStatusHolder && block is HomeBlock.CollectionStatus -> holder.bind(block)
             }
         }
 
@@ -490,6 +498,27 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
         }
     }
 
+    private inner class CollectionStatusHolder : RecyclerView.ViewHolder(LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(m.pageH, Theme.dp(ctx, 12), m.pageH, Theme.dp(ctx, 18))
+        layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+    }) {
+        private val status = Theme.label(ctx, sp = 16f, color = Theme.PAPER_100, maxLines = 2)
+        private val retry = Theme.pillButton(ctx, "重新获取豆瓣片单").apply {
+            setOnClickListener { refreshCollections(force = true) }
+        }
+        init {
+            (itemView as LinearLayout).addView(status)
+            (itemView as LinearLayout).addView(retry, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = Theme.dp(ctx, 10)
+            })
+        }
+        fun bind(block: HomeBlock.CollectionStatus) {
+            status.text = if (block.loading) "正在获取豆瓣片单…" else if (block.count == 0) "暂时没有可用豆瓣片单" else "已加载 ${block.count} 组豆瓣片单，部分暂不可用"
+            retry.visibility = if (block.loading) View.GONE else View.VISIBLE
+        }
+    }
+
     private inner class HeroViewHolder : RecyclerView.ViewHolder(buildHeroOuter()) {
         private val outer = itemView as HeroWrapperView
         private val card = FrameLayout(ctx)
@@ -508,24 +537,14 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
         }
         val primaryButton = Theme.cinemaPlayButton(ctx, Copy.Action.PLAY)
         private val detailBtn = Theme.pillButton(ctx, Copy.Action.DETAIL, padH = 18, padV = 9, sp = 14f)
-        private val prevBtn = Theme.pillButton(ctx, "", icon = TvIcon.CHEVRON_LEFT, padH = 11, padV = 9).apply {
-            contentDescription = ctx.getString(R.string.hero_previous)
-        }
-        private val nextBtn = Theme.pillButton(ctx, "", icon = TvIcon.CHEVRON_RIGHT, padH = 11, padV = 9).apply {
-            contentDescription = ctx.getString(R.string.hero_next)
-        }
-        private val counterTv = Theme.label(ctx, sp = 12f, color = Theme.PAPER_70).apply {
-            setPadding(Theme.dp(ctx, 10), Theme.dp(ctx, 4), Theme.dp(ctx, 10), Theme.dp(ctx, 4))
-            background = Theme.box(Theme.INK_900, Theme.LINE, radiusDp = 999, ctx = ctx)
-        }
-        private var currentItems: List<MediaItem> = emptyList()
-        private val thumbnails = LinearLayout(ctx).apply {
+        private val dots = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            clipChildren = false
-            clipToPadding = false
+            isFocusable = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
-        private val thumbnailViews = ArrayList<Pair<FrameLayout, FixedSizeImageView>>()
+        private var currentItems: List<MediaItem> = emptyList()
+        private val failedImages = HashSet<String>()
         private val topEscape = View.OnKeyListener { _, keyCode, event ->
             if (event.action == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_DPAD_UP) {
                 if (homeList.selectedPosition != 0 || outer.top < -Theme.dp(ctx, 4)) {
@@ -624,66 +643,40 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
             detailBtn.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 rightMargin = Theme.dp(ctx, 10)
             }
-            prevBtn.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                rightMargin = Theme.dp(ctx, 8)
-            }
-            nextBtn.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                rightMargin = Theme.dp(ctx, 12)
-            }
 
             primaryButton.setOnKeyListener(topEscape)
             detailBtn.setOnKeyListener(topEscape)
-            prevBtn.setOnKeyListener(topEscape)
-            nextBtn.setOnKeyListener(topEscape)
-
             btnRow.addView(primaryButton)
             btnRow.addView(detailBtn)
-            btnRow.addView(prevBtn)
-            btnRow.addView(nextBtn)
-            btnRow.addView(counterTv)
             col.addView(btnRow)
+            col.addView(dots, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, Theme.dp(ctx, 18)).apply {
+                topMargin = Theme.dp(ctx, 10)
+            })
             card.addView(col, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-            // No preview thumbnail strip: the full-width artwork stays unobstructed.
             outer.addView(card)
-
-            prevBtn.setOnClickListener {
-                if (currentItems.isEmpty()) return@setOnClickListener
-                heroIndex = (heroIndex - 1 + currentItems.size) % currentItems.size
-                renderCurrent(animate = true)
-            }
-            nextBtn.setOnClickListener {
-                if (currentItems.isEmpty()) return@setOnClickListener
-                heroIndex = (heroIndex + 1) % currentItems.size
-                renderCurrent(animate = true)
-            }
         }
 
         fun bind(feedItems: List<MediaItem>) {
-            val items = feedItems.take(5)
+            val items = feedItems.take(10)
             val changed = items != currentItems
-            val previewsChanged = items.map { it.id to Rules.wideImage(it) } != currentItems.map { it.id to Rules.wideImage(it) }
+            val previewsChanged = items.map { it.id to it.backdrop } != currentItems.map { it.id to it.backdrop }
             currentItems = items
             if (items.isEmpty()) return
             heroIndex = if (heroId == null) heroIndex.coerceIn(items.indices)
                 else items.indexOfFirst { it.id == heroId }.coerceAtLeast(0)
-            val multiVis = if (items.size > 1) View.VISIBLE else View.GONE
-            prevBtn.visibility = multiVis
-            nextBtn.visibility = multiVis
-            counterTv.visibility = multiVis
-            thumbnails.visibility = View.GONE
-            if (previewsChanged) preloadHeroImages()
+            if (previewsChanged) {
+                failedImages.clear()
+                preloadHeroImages()
+            }
+            dots.visibility = if (items.size > 1 && previewItem == null) View.VISIBLE else View.GONE
             if (changed || titleTv.text.isEmpty()) {
                 renderCurrent(animate = false)
             }
         }
 
-        // Keep the five featured images decoded in their own views. A fast carousel must
-        // not cancel and restart the same slow network request on every one-second tick.
         fun releaseImages() {
             clearHeroImages()
-            thumbnailViews.forEach { (_, image) -> nav.app.images.clear(image) }
-            thumbnails.removeAllViews()
-            thumbnailViews.clear()
+            failedImages.clear()
             currentItems = emptyList()
         }
 
@@ -696,11 +689,17 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
             visibleImage = null
         }
 
+        /** Keep at most the selected image and two upcoming frames decoded. */
         private fun preloadHeroImages() {
-            val desired = currentItems.associate { it.id to it.backdrop }
-            // Preserve loaded images when only one title changes during incremental refresh.
+            if (currentItems.isEmpty()) return
+            val n = currentItems.size
+            fun url(item: MediaItem): String? = enhancedArtwork[item.id] ?: item.backdrop
+            val selected = currentItems[heroIndex.coerceIn(currentItems.indices)]
+            val upcoming = (1 until n).map { currentItems[(heroIndex + it) % n] }
+                .filter { url(it) != null && it.id !in failedImages }.take(2)
+            val desired = (listOf(selected) + upcoming).associate { it.id to url(it) }
             for (id in heroImages.keys.toList()) {
-                if (!desired.containsKey(id) || desired[id] != heroUrls[id]) {
+                if (!desired.containsKey(id) || (desired[id] != heroUrls[id] && id !in readyImages)) {
                     val old = heroImages.remove(id) ?: continue
                     if (visibleImage === old) visibleImage = null
                     nav.app.images.clear(old)
@@ -710,66 +709,45 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
                 }
             }
             val width = if (TvMotion.isConstrained(ctx)) 1280 else 1920
-            val selected = currentItems.getOrNull(heroIndex)?.id
-            currentItems.sortedBy { if (it.id == selected) 0 else 1 }.forEach { item ->
-                if (heroImages.containsKey(item.id)) return@forEach
+            for ((id, url) in desired) {
+                if (url == null || id in failedImages || heroImages.containsKey(id)) continue
                 val image = FixedSizeImageView(ctx).apply {
                     scaleType = ImageView.ScaleType.CENTER_CROP
                     imageAlpha = 255
                     visibility = View.INVISIBLE
                 }
-                heroImages[item.id] = image
-                heroUrls[item.id] = item.backdrop
+                heroImages[id] = image
+                heroUrls[id] = url
                 backdropLayer.addView(image, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-                fun ready(ok: Boolean) {
-                    if (heroImages[item.id] !== image) return
+                nav.app.images.load(image, url, width, width * 9 / 16, priority = true) { ok ->
+                    if (heroImages[id] !== image) return@load
                     image.animate().cancel()
                     image.alpha = 1f
-                    if (ok) {
-                        readyImages.add(item.id)
-                        if (heroId == item.id) showHeroImage(item.id, animate = true)
-                    }
-                }
-                nav.app.images.load(image, item.backdrop, width, width * 9 / 16, priority = true) { ok ->
                     val d = image.drawable
-                    ready(ok && d != null && d.intrinsicWidth >= 1000 && d.intrinsicHeight >= 560 &&
-                        d.intrinsicWidth.toFloat() / d.intrinsicHeight in 1.5f..2.4f)
+                    if (ok && d != null && d.intrinsicWidth >= 1000 && d.intrinsicHeight >= 560 &&
+                        d.intrinsicWidth.toFloat() / d.intrinsicHeight in 1.5f..2.4f) {
+                        readyImages.add(id)
+                        if (heroId == id) showHeroImage(id, animate = false)
+                    } else {
+                        failedImages.add(id)
+                        nav.app.images.clear(image)
+                        // Try a later candidate instead of restarting the same failed photo.
+                        outer.post { if (outer.isAttachedToWindow && !destroyed) preloadHeroImages() }
+                    }
                 }
             }
         }
 
         fun upgradeArtwork(id: String, url: String) {
-            val old = heroImages[id] ?: return
-            if (old.getTag(app.panda.tv.R.id.tag_image_key)?.toString()?.startsWith(url + "|") == true) return
-            val replacement = FixedSizeImageView(ctx).apply {
-                scaleType = ImageView.ScaleType.CENTER_CROP
-                visibility = View.INVISIBLE
-            }
-            backdropLayer.addView(replacement, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-            val width = if (TvMotion.isConstrained(ctx)) 1280 else 1920
-            nav.app.images.load(replacement, url, width, width * 9 / 16, priority = true) { ok ->
-                if (!ok || heroImages[id] !== old || destroyed) {
-                    nav.app.images.clear(replacement)
-                    backdropLayer.removeView(replacement)
-                } else {
-                    val wasVisible = visibleImage === old
-                    old.animate().cancel()
-                    nav.app.images.clear(old)
-                    backdropLayer.removeView(old)
-                    replacement.animate().cancel()
-                    replacement.alpha = 1f
-                    heroImages[id] = replacement
-                    readyImages.add(id)
-                    if (wasVisible) visibleImage = null
-                    if (heroId == id) showHeroImage(id, animate = false)
-                }
-            }
+            enhancedArtwork[id] = url
+            failedImages.remove(id)
+            preloadHeroImages()
         }
 
         private fun showHeroImage(id: String, animate: Boolean) {
             val target = heroImages[id]?.takeIf { id in readyImages }
             val previous = visibleImage
-            if (target === previous) return
+            if (target === previous && target != null) return
             heroImages.values.forEach { image ->
                 image.animate().cancel()
                 image.alpha = 1f
@@ -788,57 +766,11 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
                 if (currentItems[next].id in readyImages) {
                     heroIndex = next
                     renderCurrent(animate = true)
+                    preloadHeroImages()
                     return
                 }
             }
-        }
-
-        private fun rebuildThumbnails() {
-            val focusedTag = thumbnails.findFocus()?.tag
-            thumbnailViews.forEach { (_, image) -> nav.app.images.cancelPending(image) }
-            thumbnails.removeAllViews()
-            thumbnailViews.clear()
-            val gap = Theme.dp(ctx, 7)
-            val thumbW = minOf(Theme.dp(ctx, 72), ((m.innerW * 0.37f).toInt() - 4 * gap) / 5)
-                .coerceAtLeast(Theme.dp(ctx, 32))
-            val thumbH = thumbW * 9 / 16
-            // Featured feeds normally have five entries. Keep all entries reachable
-            // through previous/next even if the upstream feed supplies more than five.
-            currentItems.take(5).forEachIndexed { index, entry ->
-                val frame = FrameLayout(ctx).apply {
-                    tag = "hero-preview-" + entry.id
-                    contentDescription = entry.title
-                    isFocusable = true
-                    isFocusableInTouchMode = true
-                    isClickable = true
-                    setPadding(Theme.dp(ctx, 2), Theme.dp(ctx, 2), Theme.dp(ctx, 2), Theme.dp(ctx, 2))
-                    background = Theme.focusBox(ctx, Theme.INK_900, Theme.INK_850,
-                        Theme.LINE, Theme.BAMBOO_400, selectedBg = Theme.BAMBOO_SOFT,
-                        selectedStroke = Theme.BAMBOO_400, radiusDp = 7)
-                    layoutParams = LinearLayout.LayoutParams(thumbW, thumbH).apply {
-                        if (index != 0) leftMargin = gap
-                    }
-                    setOnKeyListener(topEscape)
-                    Theme.focusScale(this, 1.035f)
-                    setOnClickListener {
-                        val next = currentItems.indexOfFirst { it.id == entry.id }
-                        if (next >= 0) {
-                            heroIndex = next
-                            renderCurrent(animate = true)
-                        }
-                    }
-                }
-                val image = FixedSizeImageView(ctx).apply {
-                    scaleType = ImageView.ScaleType.CENTER_CROP
-                    background = Theme.box(Theme.INK_900, radiusDp = 5, ctx = ctx)
-                    clipToOutline = true
-                }
-                frame.addView(image, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-                nav.app.images.load(image, Rules.wideImage(entry), 240, 135)
-                thumbnails.addView(frame)
-                thumbnailViews.add(frame to image)
-                if (focusedTag != null && frame.tag == focusedTag) frame.requestFocus()
-            }
+            preloadHeroImages()
         }
 
         fun showBrowsingPreview(item: MediaItem?) {
@@ -856,10 +788,15 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
             heroId = featured.id
             val item = previewItem ?: featured
             if (previewItem == null) showHeroImage(featured.id, animate)
-            thumbnailViews.forEachIndexed { index, (frame, image) ->
-                frame.isSelected = index == heroIndex
-                // Independent of ImageLoader's view-alpha animation.
-                image.imageAlpha = if (frame.isSelected) 255 else 158
+            dots.removeAllViews()
+            dots.visibility = if (previewItem == null && currentItems.size > 1) View.VISIBLE else View.GONE
+            currentItems.forEachIndexed { index, _ ->
+                val active = index == heroIndex
+                dots.addView(View(ctx).apply {
+                    background = Theme.box(if (active) Theme.PAPER_100 else Theme.PAPER_32, radiusDp = 999, ctx = ctx)
+                }, LinearLayout.LayoutParams(Theme.dp(ctx, if (active) 14 else 5), Theme.dp(ctx, 5)).apply {
+                    rightMargin = Theme.dp(ctx, 5)
+                })
             }
             titleTv.text = item.title
             val s = Rules.scoreText(item)
@@ -869,7 +806,6 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
             val hasSyn = !item.synopsis.isNullOrEmpty()
             synTv.visibility = if (hasSyn) View.VISIBLE else View.GONE
             synTv.text = item.synopsis ?: ""
-            counterTv.text = "${heroIndex + 1} / ${currentItems.size}"
             primaryButton.setOnClickListener {
                 nav.openPlayer(item.id)
             }
@@ -1115,6 +1051,7 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
         private const val TYPE_SHELF_WIDE = 1
         private const val TYPE_SHELF_POSTER = 2
         private const val TYPE_RANK = 3
+        private const val TYPE_COLLECTION_STATUS = 4
         private val PAYLOAD_UPDATE = Any()
     }
 }
