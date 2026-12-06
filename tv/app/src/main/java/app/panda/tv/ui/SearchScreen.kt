@@ -160,6 +160,8 @@ class SearchScreen(
         }
     }
 
+    override fun allowsRailNavigation(): Boolean = !keyboardShown && !editingKeypad
+
     override fun onShown() {
         if (displayedSearches != null && displayedSearches != nav.app.userStore.get().searches) {
             showDiscovery(showPad = keyboardShown)
