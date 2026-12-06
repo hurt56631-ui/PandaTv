@@ -355,11 +355,10 @@ class DetailScreen(ctx: Context, nav: Navigator, private val id: String, saved: 
             )
         }
         backdropFrame.addView(scrim, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        // Details are aligned to the right of the poster: keep that text readable
-        // while allowing the original horizontal artwork to remain visible.
+        // Keep the right half of the frame clear for the original artwork.
         backdropFrame.addView(View(ctx).apply {
-            background = GradientDrawable(GradientDrawable.Orientation.RIGHT_LEFT,
-                intArrayOf(Theme.surfaceTint(90), Theme.surfaceTint(30), Theme.surfaceTint(0), Theme.surfaceTint(0)))
+            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Theme.surfaceTint(116), Theme.surfaceTint(48), Theme.surfaceTint(0), Theme.surfaceTint(0)))
         }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         topBox.addView(backdropFrame, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Theme.dp(ctx, 376)))
 
@@ -368,30 +367,18 @@ class DetailScreen(ctx: Context, nav: Navigator, private val id: String, saved: 
             clipChildren = false
             clipToPadding = false
             setPadding(m.pageH, m.safeV + Theme.dp(ctx, 28), m.pageH, Theme.dp(ctx, 24))
-            minimumHeight = (m.screenH * 0.67f).toInt()
+            minimumHeight = (m.screenH * 0.84f).toInt()
             gravity = Gravity.BOTTOM
         }
         val split = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             clipChildren = false
         }
-        val posterBox = FrameLayout(ctx).apply {
-            val w = Theme.dp(ctx, 174)
-            val h = Theme.dp(ctx, 261)
-            layoutParams = LinearLayout.LayoutParams(w, h).apply { rightMargin = Theme.dp(ctx, 28) }
-            background = Theme.box(Theme.INK_900, Theme.LINE, radiusDp = 14, ctx = ctx)
-            clipToOutline = true
-        }
-        val posterIv = FixedSizeImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
-        nav.app.images.load(posterIv, item.poster, 420, 630)
-        posterBox.addView(posterIv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        split.addView(posterBox)
-
         val infoCol = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             clipChildren = false
             clipToPadding = false
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            layoutParams = LinearLayout.LayoutParams((m.innerW * 0.56f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
         }
         infoCol.addView(Theme.artworkLabel(ctx, item.title, sp = 31f, bold = true, maxLines = 2))
         item.originalTitle?.takeIf { it != item.title }?.let { orig ->
@@ -547,8 +534,7 @@ class DetailScreen(ctx: Context, nav: Navigator, private val id: String, saved: 
         val h = st.history.firstOrNull { it.id == item.id }
         val isFav = item.id in st.favorites
         playBtn?.let { btn ->
-            val tv = btn.getChildAt(1) as? TextView ?: btn.getChildAt(0) as? TextView
-            tv?.text = Rules.playLabel(item, h)
+            btn.contentDescription = Rules.playLabel(item, h)
         }
         favBtn?.let { btn ->
             val tv = btn.getChildAt(1) as? TextView ?: btn.getChildAt(0) as? TextView
