@@ -74,7 +74,8 @@ class MeScreen(ctx: Context, nav: Navigator, initialTab: String? = null) : Scree
     private var generation = 0L
     private var resumePage = false
 
-    override val view: View get() = root
+    private val artworkSurface = FocusArtworkSurface(ctx, nav, root)
+    override val view: View get() = artworkSurface
 
     init {
         buildBar()
@@ -110,7 +111,7 @@ class MeScreen(ctx: Context, nav: Navigator, initialTab: String? = null) : Scree
         val bar = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Theme.INK_950)
+            setBackgroundColor(Theme.surfaceTint(125))
             clipChildren = false
             clipToPadding = false
             setPadding(m.pageH, Theme.dp(ctx, 12), m.pageH, Theme.dp(ctx, 10))
