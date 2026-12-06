@@ -449,6 +449,23 @@ object PlaybackMatchers {
             s.contains("pan.xunlei.com") || s.contains("123pan.com") || s.contains("123684.com")
     }
 
+    // URLs are not labels. A random numeric video ID or query parameter can contain
+    // "115" / "bt" without referring to a cloud or P2P service.
+    fun isCloudUrl(raw: String): Boolean {
+        val host = runCatching { URI(raw.trim()).host?.lowercase(Locale.US) }.getOrNull() ?: return false
+        return listOf(
+            "pan.baidu.com", "pan.quark.cn", "drive.uc.cn", "alipan.com", "aliyundrive.com",
+            "cloud.189.cn", "pan.xunlei.com", "123pan.com", "123684.com", "123865.com",
+            "115.com", "115cdn.com", "mypikpak.com", "caiyun.139.com"
+        ).any { host == it || host.endsWith(".$it") }
+    }
+
+    fun isMagnetUrl(raw: String): Boolean {
+        val value = raw.trim().lowercase(Locale.US)
+        if (value.startsWith("magnet:") || value.startsWith("ed2k:") || value.startsWith("btih:")) return true
+        return runCatching { URI(value).path?.endsWith(".torrent") == true }.getOrDefault(false)
+    }
+
     fun tvBoxPlayLineScore(flag: String, loggedIn: Set<CloudDriveProvider>): Int {
         if (isMagnetRoute(flag)) return 1
         if (!isCloudRoute(flag)) return 4
@@ -991,8 +1008,14 @@ class PlaybackService(
                 previous = attempt.source.key == previous,
                 winner = attempt.source.key == winner,
             )
+            // On custom routes keep direct lines ahead of optional cloud/P2P lines.
+            // Existing explicitly selected-source and retry behaviour is preserved.
+            val tier = if (a.source.key.startsWith("tvbox:") && b.source.key.startsWith("tvbox:")) {
+                PlaybackMatchers.tvBoxPlayLineScore(b.line.name, emptySet()).compareTo(
+                    PlaybackMatchers.tvBoxPlayLineScore(a.line.name, emptySet()))
+            } else 0
             val order = DeliverySpeed.compareSourceOrder(score(a), score(b), retry)
-            if (order != 0) order else HealthRules.compareRank(ranks.getValue(a), ranks.getValue(b))
+            if (tier != 0) tier else if (order != 0) order else HealthRules.compareRank(ranks.getValue(a), ranks.getValue(b))
         })
         val alternatives = if (retry && previous != null && from == null) sorted.filter { it.source.key != previous } else emptyList()
         val ordered = alternatives.ifEmpty { sorted }
@@ -1607,7 +1630,10 @@ class PlaybackService(
                 lookup.complete.completeExceptionally(error)
             }
         }
-        return if (complete) lookup.complete.await() else lookup.first.await()
+        val result = if (complete) lookup.complete.await() else lookup.first.await()
+        // A filter/route change must not hand the caller a stale in-flight catalogue.
+        if (version != routeVersion) return candidates(item, hints, complete)
+        return result
     }
 
     suspend fun mp4Chapters(url: String): ChapterMarks {
@@ -1727,21 +1753,20 @@ class PlaybackService(
     }
 
     private fun isCloudDriveTvBoxSite(site: TvBoxSite): Boolean {
-        val text = "${site.key} ${site.name} ${site.api}".lowercase(Locale.US)
-        return PlaybackMatchers.isCloudRoute(text) || listOf(
-            "csp_pan", "csp_wogg", "csp_seedhub", "csp_qiwei", "csp_banyundao", "csp_4kzhinan",
+        val api = site.api.lowercase(Locale.US)
+        return PlaybackMatchers.isCloudRoute("${site.key} ${site.name}") || listOf(
+            "csp_panwebshare", "csp_panali", "csp_panquark", "csp_panuc", "csp_panbaidu",
+            "csp_panxunlei", "csp_panguangya", "csp_pantianyi", "csp_pan123", "csp_pansou",
+            "csp_wogg", "csp_seedhub", "csp_qiwei", "csp_banyundao", "csp_4kzhinan",
             "csp_aipan", "csp_yidong4k", "csp_kkpan", "csp_jike", "csp_shuangxing",
             "csp_mipan", "csp_kule", "csp_baiku", "csp_qupanso", "csp_s_zps",
             "csp_ypanso", "csp_bpanso", "csp_kkss", "csp_uuss", "csp_mydrive"
-        ).any { it in text }
+        ).any { api.startsWith(it) }
     }
 
     private fun allowsTvBoxEpisode(line: String, url: String, resolver: CustomRouteResolver): Boolean {
-        val raw = url.trim()
-        return (resolver.magnetRoutesEnabled() || (!PlaybackMatchers.isMagnetRoute(line) && !PlaybackMatchers.isMagnetRoute(raw))) &&
-            (resolver.cloudRoutesEnabled() || (!PlaybackMatchers.isCloudRoute(line) &&
-                // Only check URLs for known domains, not opaque numeric spider IDs.
-                (!raw.startsWith("http", ignoreCase = true) || !PlaybackMatchers.isCloudRoute(raw))))
+        return (resolver.magnetRoutesEnabled() || (!PlaybackMatchers.isMagnetRoute(line) && !PlaybackMatchers.isMagnetUrl(url))) &&
+            (resolver.cloudRoutesEnabled() || (!PlaybackMatchers.isCloudRoute(line) && !PlaybackMatchers.isCloudUrl(url)))
     }
 
     private fun selectTvBoxSites(
