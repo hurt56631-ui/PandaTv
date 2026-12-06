@@ -616,11 +616,23 @@ class DoubanDataSource(
         catch (_: Exception) {}
     }
 
-    /** Focus preview uses only landscape photos, not stretched portrait posters. */
-    suspend fun landscapeBackdrop(item: MediaItem): String? {
-        if (!item.backdrop.isNullOrBlank()) return item.backdrop
-        return enrichHeroBackdrops(listOf(item), 1, if (item.type == MediaType.MOVIE) "movie" else "tv").firstOrNull()?.backdrop
+    /** Optional gallery for the selected title only. Reuses the photos response cached by detail(). */
+    suspend fun landscapeGallery(item: MediaItem): List<String> {
+        val rawId = Normalize.subjectId(item.id)
+        val kind = store.get(item.id)?.kind ?: if (item.type == MediaType.MOVIE) "movie" else "tv"
+        return try {
+            val photos = http.json(endpoint("$kind/$rawId/photos", mapOf("count" to "8")), DETAIL_TTL, {
+                Normalize.requiredArray(it, "photos")
+                it
+            })
+            Normalize.landscapePhotos(photos)
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { emptyList() }
     }
+
+    /** Focus preview uses only landscape photos, not stretched portrait posters. */
+    suspend fun landscapeBackdrop(item: MediaItem): String? =
+        landscapeGallery(item).firstOrNull() ?: item.backdrop
 
     private fun ensureChannelsLoaded() {
         if (channelsLoaded) return
