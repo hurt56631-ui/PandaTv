@@ -191,11 +191,13 @@ class DetailScreen(ctx: Context, nav: Navigator, private val id: String, saved: 
             suspend fun display(url: String): Boolean {
                 if (url == shownArtwork && target.drawable != null) return true
                 nav.app.images.clear(staging)
-                val ok = suspendCancellableCoroutine<Boolean> { c ->
-                    nav.app.images.load(staging, url, width, width * 9 / 16, priority = true) { loaded ->
-                        if (c.isActive) c.resume(loaded)
+                val ok = kotlinx.coroutines.withTimeoutOrNull(12_000L) {
+                    suspendCancellableCoroutine<Boolean> { c ->
+                        nav.app.images.load(staging, url, width, width * 9 / 16, priority = true) { loaded ->
+                            if (c.isActive) c.resume(loaded)
+                        }
                     }
-                }
+                } == true
                 ensureActive()
                 if (!ok || !shown || destroyed || backdropView !== target) return false
                 val art = staging.drawable ?: return false
@@ -210,6 +212,7 @@ class DetailScreen(ctx: Context, nav: Navigator, private val id: String, saved: 
                 return true
             }
             try {
+                if (target.drawable == null) item.backdrop?.let { display(it) }
                 val douban = nav.app.douban.landscapeGallery(item)
                 val initial = (douban + listOfNotNull(item.backdrop)).distinct()
                 if (target.drawable == null) for (url in initial) if (display(url)) break
