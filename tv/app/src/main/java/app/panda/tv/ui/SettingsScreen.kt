@@ -132,6 +132,12 @@ class SettingsScreen(ctx: Context, nav: Navigator) : Screen(ctx, nav) {
             }) { syncValues() }
         })
 
+        col.addView(sectionLabel("外观"))
+        val appearanceValue = Theme.label(ctx, if (Theme.isLight) "浅色" else "深色", sp = 14f, color = Theme.PAPER_70, bold = true)
+        col.addView(rowShell("界面主题", trailing = appearanceValue) {
+            Theme.toggleAppearance(ctx)
+        })
+
         col.addView(sectionLabel("自定义线路与网盘"))
         tvBoxValueTv = Theme.label(ctx, "未配置", sp = 14f, color = Theme.BAMBOO_400, bold = true, maxLines = 1)
         col.addView(rowShell("TVBox 自定义线路 / 同 WiFi 扫码推送", trailing = tvBoxValueTv) {
