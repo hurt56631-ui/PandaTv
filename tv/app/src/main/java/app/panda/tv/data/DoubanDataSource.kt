@@ -227,20 +227,24 @@ class DoubanDataSource(
         items.mapIndexed { index, item ->
             async(Dispatchers.IO) {
                 if (index >= count || item.backdrop != null) return@async item
-                runCatching {
+                try {
                     val rawId = Normalize.subjectId(item.id)
                     val kind = store.get(item.id)?.kind ?: fallbackKind
                     val photos = http.json(endpoint("$kind/$rawId/photos", mapOf("count" to "8")), DETAIL_TTL, {
                         Normalize.requiredArray(it, "photos")
                         it
                     })
-                    val backdrop = Normalize.landscapePhoto(photos) ?: return@runCatching item
+                    val backdrop = Normalize.landscapePhoto(photos) ?: return@async item
                     val updated = item.copy(backdrop = backdrop)
                     store.get(item.id)?.let { existing ->
                         store.set(listOf(Normalized(existing.item.copy(backdrop = backdrop), existing.kind, existing.totalEpisodes, existing.tags, existing.aliases)))
                     }
                     updated
-                }.getOrDefault(item)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    item
+                }
             }
         }.map { it.await() }
     }
