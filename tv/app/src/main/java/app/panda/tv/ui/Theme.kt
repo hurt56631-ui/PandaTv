@@ -636,18 +636,34 @@ open class TvTheme {
 object Theme : TvTheme() {
     private const val PREFS = "tv-appearance"
     private const val LIGHT = "light"
+    private const val STYLE = "style"
+    enum class Appearance(val label: String) {
+        LIGHT("Panda 浅色"), DARK("Panda 深色"), ARCTIC("Arctic 沉浸式")
+    }
+    var appearance: Appearance = Appearance.DARK
+        private set
+    val isArctic: Boolean get() = appearance == Appearance.ARCTIC
 
     fun loadAppearance(ctx: Context) {
-        lightMode = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(LIGHT, false)
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val old = if (prefs.getBoolean(LIGHT, false)) Appearance.LIGHT else Appearance.DARK
+        appearance = Appearance.values().firstOrNull { it.name == prefs.getString(STYLE, null) } ?: old
+        lightMode = appearance == Appearance.LIGHT
+    }
+
+    fun selectAppearance(ctx: Context, style: Appearance) {
+        val activity = ctx as? android.app.Activity ?: return
+        if (style == appearance) return
+        activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(STYLE, style.name).putBoolean(LIGHT, style == Appearance.LIGHT).apply()
+        activity.recreate()
     }
 
     fun toggleAppearance(ctx: Context) {
-        val activity = ctx as? android.app.Activity ?: return
-        activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putBoolean(LIGHT, !isLight).apply()
-        // Recreate instead of recoloring cached views; navigation and focus are saved by MainActivity.
-        activity.recreate()
+        selectAppearance(ctx, Appearance.values()[(appearance.ordinal + 1) % Appearance.values().size])
     }
+
+    fun railWidth(ctx: Context): Int = if (isArctic) dp(ctx, 94) else 0
 
     class Metrics(ctx: Context) {
         val dm = ctx.resources.displayMetrics
@@ -657,7 +673,7 @@ object Theme : TvTheme() {
 
 
         val pageH: Int = (screenW * 0.053f).roundToInt().coerceAtLeast(Theme.dp(ctx, 32))
-        val innerW: Int = (screenW - pageH * 2).coerceAtLeast(Theme.dp(ctx, 560))
+        val innerW: Int = (screenW - Theme.railWidth(ctx) - pageH * 2).coerceAtLeast(Theme.dp(ctx, 480))
 
         val gridGapH: Int = Theme.dp(ctx, 16)
         val gridGapV: Int = Theme.dp(ctx, 22)
@@ -784,6 +800,7 @@ class MediaCardView(ctx: Context, private val wide: Boolean) : LinearLayout(ctx)
     private val subTv = Theme.label(ctx, sp = 11.5f, color = Theme.PAPER_52, maxLines = 1)
     private var boundApp: PandaTvApp? = null
     private var boundImageUrl: String? = null
+    var onArtworkFocus: ((Boolean) -> Unit)? = null
 
     init {
         orientation = LinearLayout.VERTICAL
@@ -874,6 +891,7 @@ class MediaCardView(ctx: Context, private val wide: Boolean) : LinearLayout(ctx)
         Theme.focusScale(this, 1.035f) { hasFocus ->
             titleTv.setTextColor(if (hasFocus) Theme.PAPER_50 else Theme.PAPER_100)
             subTv.setTextColor(if (hasFocus) Theme.PAPER_70 else Theme.PAPER_52)
+            onArtworkFocus?.invoke(hasFocus)
         }
     }
 
