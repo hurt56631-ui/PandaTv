@@ -1,26 +1,95 @@
-name: Android CI
-
+name: Android APK
 on:
-  push:
-    branches: [ "master" ]
-  pull_request:
-    branches: [ "master" ]
-
+  workflow_dispatch:
+    inputs:
+      source-ref:
+        description: Source branch or commit
+        type: string
+        default: tv-cinematic-light
+        required: true
+      target:
+        description: APK target
+        type: choice
+        default: tv
+        options:
+          - tv
+          - android
+          - both
+permissions:
+  contents: read
 jobs:
   build:
-
-    runs-on: ubuntu-latest
-
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
-    - uses: actions/checkout@v4
-    - name: set up JDK 11
-      uses: actions/setup-java@v4
-      with:
-        java-version: '11'
-        distribution: 'temurin'
-        cache: gradle
-
-    - name: Grant execute permission for gradlew
-      run: chmod +x gradlew
-    - name: Build with Gradle
-      run: ./gradlew build
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.source-ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Prepare project
+        id: metadata
+        run: node scripts/ci-release.mjs prepare
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+        with:
+          packages: platforms;${{ steps.metadata.outputs.sdk_platform }} build-tools;${{ steps.metadata.outputs.build_tools }}
+          log-accepted-android-sdk-licenses: false
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
+        with:
+          gradle-version: ${{ steps.metadata.outputs.gradle_version }}
+      - run: npm ci --ignore-scripts --no-audit --no-fund --prefer-offline
+      - name: Test and build TV
+        if: inputs.target == 'tv' || inputs.target == 'both'
+        run: |
+          node scripts/export-tv-vectors.mjs
+          git diff --exit-code -- tv/app/src/test/resources/golden-vectors.json tv/app/src/main/assets
+          gradle -p tv --no-daemon testDebugUnitTest lintRelease assembleDebug
+      - name: Test and build phone and tablet
+        if: inputs.target == 'android' || inputs.target == 'both'
+        run: |
+          npm run build:mobile
+          rm -rf android/app/src/main/assets/web
+          mkdir -p android/app/src/main/assets/web
+          cp -R dist-mobile/. android/app/src/main/assets/web/
+          gradle -p android --no-daemon testDebugUnitTest lintRelease assembleDebug
+      - name: Verify and collect APKs
+        env:
+          BUILD_TOOLS: ${{ steps.metadata.outputs.build_tools }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          set -euo pipefail
+          mkdir -p apk-dist
+          for module in tv android; do
+            if [[ "$TARGET" != both && "$TARGET" != "$module" ]]; then continue; fi
+            version=$(node -p "require('./versions.json').$module.version")
+            label=Android
+            if [[ "$module" == tv ]]; then label=TV; fi
+            apk="apk-dist/Panda-$label-$version-debug.apk"
+            cp "$module/app/build/outputs/apk/debug/app-debug.apk" "$apk"
+            "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" verify --verbose "$apk"
+          done
+          git rev-parse HEAD > apk-dist/SOURCE_COMMIT.txt
+          (cd apk-dist && sha256sum ./*.apk > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Panda-APK
+          path: apk-dist/
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: failure()
+        with:
+          name: android-build-diagnostics
+          path: |
+            tv/app/build/reports/
+            tv/app/build/test-results/
+            android/app/build/reports/
+            android/app/build/test-results/
+          if-no-files-found: ignore
