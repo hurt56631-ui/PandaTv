@@ -16,6 +16,8 @@ import android.widget.TextView
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import app.panda.tv.R
+import app.panda.tv.data.DailyCollection
+import app.panda.tv.data.DoubanCollection
 import app.panda.tv.model.Copy
 import app.panda.tv.model.HistoryEntry
 import app.panda.tv.model.HomeFeed
@@ -145,6 +147,8 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
     private var continueJob: Job? = null
     private var heroAutoJob: Job? = null
     private var artworkJob: Job? = null
+    private var collectionsJob: Job? = null
+    private var collections: List<DailyCollection> = emptyList()
     private var artworkGeneration = 0
     private var visible = false
     private var destroyed = false
@@ -163,6 +167,7 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
         if (feed != null) refreshContinue()
         startHeroAutoCycle()
         enhanceArtwork()
+        refreshCollections()
     }
 
     override fun onHidden() {
@@ -170,6 +175,7 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
         visible = false
         heroAutoJob?.cancel()
         artworkJob?.cancel()
+        collectionsJob?.cancel()
         continueJob?.cancel()
     }
 
@@ -221,6 +227,21 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
                     container.addView(errBox)
                 }
             }
+        }
+    }
+
+    private fun refreshCollections() {
+        collectionsJob?.cancel()
+        collectionsJob = scope.launch {
+            try {
+                val rows = nav.app.douban.dailyCollections { cached ->
+                    scope.launch {
+                        if (visible && !destroyed) { collections = cached; syncBlocks() }
+                    }
+                }
+                if (visible && !destroyed) { collections = rows; syncBlocks() }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { /* Optional recommendations must never fail Home. */ }
         }
     }
 
@@ -333,6 +354,10 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
                 }
             }
         }
+        // Append editorial lists without moving the currently focused regular shelves.
+        for (collection in collections) {
+            next.add(HomeBlock.Collection(collection))
+        }
         homeAdapter.submit(next)
         restoreShelf?.let { key ->
             val index = next.indexOfFirst { it.key == key }
@@ -365,6 +390,12 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
             override val key: String = shelf.shelfId
             override val viewType: Int = if (shelf.kind == "wide") TYPE_SHELF_WIDE else TYPE_SHELF_POSTER
             override fun sameContent(other: HomeBlock): Boolean = other is Row && other.shelf.items == shelf.items && other.shelf.title == shelf.title
+        }
+
+        data class Collection(val collection: DailyCollection) : HomeBlock {
+            override val key: String = "collection-" + collection.spec.key
+            override val viewType: Int = TYPE_SHELF_WIDE
+            override fun sameContent(other: HomeBlock): Boolean = other is Collection && other.collection == collection
         }
 
         data class Rank(val boards: List<RankBoard>) : HomeBlock {
@@ -424,6 +455,7 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
                 holder is HeroViewHolder && block is HomeBlock.Hero -> holder.bind(block.items)
                 holder is ShelfViewHolder && block is HomeBlock.Continue -> holder.bindContinue(block.pairs)
                 holder is ShelfViewHolder && block is HomeBlock.Row -> holder.bindShelf(block.shelf)
+                holder is ShelfViewHolder && block is HomeBlock.Collection -> holder.bindCollection(block.collection)
                 holder is RankViewHolder && block is HomeBlock.Rank -> holder.bind(block.boards)
             }
         }
@@ -598,13 +630,7 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
             btnRow.addView(counterTv)
             col.addView(btnRow)
             card.addView(col, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-            card.addView(thumbnails, FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM or Gravity.END,
-            ).apply {
-                rightMargin = m.pageH
-                bottomMargin = Theme.dp(ctx, 30)
-            })
+            // No preview thumbnail strip: the full-width artwork stays unobstructed.
             outer.addView(card)
 
             prevBtn.setOnClickListener {
@@ -631,11 +657,8 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
             prevBtn.visibility = multiVis
             nextBtn.visibility = multiVis
             counterTv.visibility = multiVis
-            thumbnails.visibility = multiVis
-            if (previewsChanged) {
-                preloadHeroImages()
-                rebuildThumbnails()
-            }
+            thumbnails.visibility = View.GONE
+            if (previewsChanged) preloadHeroImages()
             if (changed || titleTv.text.isEmpty()) {
                 renderCurrent(animate = false)
             }
@@ -913,12 +936,25 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
             if (index >= 0) rowGrid.selectedPosition = index
         }
 
+        fun bindCollection(collection: DailyCollection) {
+            titleTv.text = "片单 · " + collection.spec.title
+            moreBtn.visibility = View.VISIBLE
+            moreBtn.setOnClickListener { showCollection(collection) }
+            cardsAdapter.setItems(collection.items, emptyMap())
+            val index = collection.items.indexOfFirst { it.id == pendingFocus }
+            if (index >= 0) rowGrid.selectedPosition = index
+        }
+
         fun bindContinue(pairs: List<Pair<MediaItem, HistoryEntry>>) {
             if (titleTv.text.toString() != Copy.Home.CONTINUE) titleTv.text = Copy.Home.CONTINUE
             if (moreBtn.visibility != View.GONE) moreBtn.visibility = View.GONE
             val historyMap = pairs.associate { (it, h) -> it.id to h }
             cardsAdapter.setItems(pairs.map { it.first }, history = historyMap)
         }
+    }
+
+    private fun showCollection(collection: DailyCollection) {
+        nav.openCollection(collection.spec, collection.items)
     }
 
     private inner class CardRowAdapter(private val wide: Boolean) : RecyclerView.Adapter<CardRowAdapter.VH>() {
