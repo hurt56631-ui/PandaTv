@@ -57,26 +57,28 @@ class TmdbArtwork(context: Context) {
         return null
     }
 
-    suspend fun backdrop(item: MediaItem): String? = withContext(Dispatchers.IO) {
-        if (!enabled() || item.year == null) return@withContext null
+    suspend fun backdrop(item: MediaItem): String? = backdrops(item).firstOrNull()
+
+    suspend fun backdrops(item: MediaItem): List<String> = withContext(Dispatchers.IO) {
+        if (!enabled() || item.year == null) return@withContext emptyList()
         val kind = when (item.type) {
             MediaType.MOVIE -> "movie"
             MediaType.TV -> "tv"
-            else -> return@withContext null
+            else -> return@withContext emptyList()
         }
         mutex.withLock {
-            if (!enabled()) return@withLock null
+            if (!enabled()) return@withLock emptyList()
             val revision = prefs.getInt("revision", 0)
             val now = System.currentTimeMillis()
-            val id = "${item.id}:${item.year}:$kind"
+            val id = "gallery-v2:${item.id}:${item.year}:$kind"
             val saved = cache.getString(id, null)
             if (saved != null) {
                 val at = cache.getLong("$id:at", 0L)
                 val ttl = if (saved.isEmpty()) 6 * 60 * 60_000L else 30 * 24 * 60 * 60_000L
-                if (now >= at && now - at < ttl) return@withLock saved.takeIf { it.isNotEmpty() }
-                    ?.let { "${imageBase()}/original$it" }
+                if (now >= at && now - at < ttl) return@withLock saved.split('|')
+                    .filter { it.isNotEmpty() }.mapNotNull { imageUrl("${imageBase()}/original$it") }.take(5)
             }
-            if (now < retryAfter) return@withLock null
+            if (now < retryAfter) return@withLock emptyList()
             val api = apiBase()
             val token = key()
             try {
@@ -102,12 +104,11 @@ class TmdbArtwork(context: Context) {
                     if (ids.size > 1) break // Never guess between same-title, same-year records.
                     if (ids.size == 1) { match = ids.first(); break }
                 }
-                val path = match?.let { tmdbId ->
+                val paths = match?.let { tmdbId ->
                     val rows = request(api, token, "$kind/$tmdbId/images", mapOf(
                         "include_image_language" to "null,zh,en"
                     )).optJSONArray("backdrops")
-                    var best: String? = null
-                    var score = Double.NEGATIVE_INFINITY
+                    val candidates = ArrayList<Pair<String, Double>>()
                     if (rows != null) for (n in 0 until rows.length()) {
                         val row = rows.optJSONObject(n) ?: continue
                         val w = row.optInt("width")
@@ -119,22 +120,22 @@ class TmdbArtwork(context: Context) {
                         // Prefer 1080p+ clean artwork and the community's higher-rated picks.
                         val rank = minOf(w, 1920) / 10.0 + row.optDouble("vote_average", 0.0) * 12 +
                             (if (noText) 24 else 0) - kotlin.math.abs(w.toDouble() / h - 16.0 / 9.0) * 100
-                        if (rank > score) { score = rank; best = file }
+                        candidates.add(file to rank)
                     }
-                    best
-                }
-                if (prefs.getInt("revision", 0) != revision) return@withLock null
+                    candidates.sortedByDescending { it.second }.map { it.first }.distinct().take(5)
+                }.orEmpty()
+                if (prefs.getInt("revision", 0) != revision) return@withLock emptyList()
                 // Bound preference storage. The image bytes have their own disk LRU.
                 val edit = cache.edit()
                 if (cache.all.size >= 512) edit.clear()
-                edit.putString(id, path.orEmpty()).putLong("$id:at", now).apply()
-                path?.let { "${imageBase()}/original$it" }
+                edit.putString(id, paths.joinToString("|")).putLong("$id:at", now).apply()
+                paths.mapNotNull { imageUrl("${imageBase()}/original$it") }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
                 // Stop repeatedly hitting an unreachable proxy/API. Never block Douban.
                 if (prefs.getInt("revision", 0) == revision) retryAfter = now + 90_000L
-                null
+                emptyList()
             }
         }
     }
