@@ -45,18 +45,7 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
         clipToPadding = true
         setBackgroundColor(Theme.INK_950)
     }
-    private val focusBackdrop = FixedSizeImageView(ctx).apply {
-        scaleType = ImageView.ScaleType.CENTER_CROP
-        visibility = View.GONE
-    }
-    private val focusShade = View(ctx).apply {
-        background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(Theme.surfaceTint(76), Theme.surfaceTint(125), Theme.surfaceTint(210)))
-        visibility = View.GONE
-    }
-    private var focusArtworkJob: Job? = null
-    private var focusArtworkId: String? = null
-    private var focusStaging: FixedSizeImageView? = null
+    private var browsePreview: MediaItem? = null
     private val posterPool = RecyclerView.RecycledViewPool().apply { setMaxRecycledViews(0, 18) }
     private val widePool = RecyclerView.RecycledViewPool().apply { setMaxRecycledViews(1, 12) }
 
@@ -115,7 +104,6 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
     private fun updateHeroChrome() {
         if (visible && !destroyed) {
             nav.setHomeHeroVisible(heroAtTop())
-            if (heroAtTop() && focusArtworkId != null) clearFocusArtwork()
         }
     }
 
@@ -129,7 +117,7 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
             homeList.selectedPosition = 0
             homeList.scrollToPosition(0)
         }
-        nav.focusTopBar()
+        if (Theme.isArctic) focusHeroFromBar() else nav.focusTopBar()
         homeList.post { updateHeroChrome() }
     }
 
@@ -169,7 +157,11 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
     private var destroyed = false
     private var activeHeroHolder: HeroViewHolder? = null
 
-    override val view: View get() = container
+    private val artworkSurface = FocusArtworkSurface(ctx, nav, container) { selected ->
+        browsePreview = selected
+        activeHeroHolder?.showBrowsingPreview(selected)
+    }
+    override val view: View get() = artworkSurface
 
     init {
         homeList.adapter = homeAdapter
@@ -189,7 +181,6 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
         if (visible) lastShelf = homeAdapter.keyAt(homeList.selectedPosition) ?: lastShelf
         visible = false
         heroAutoJob?.cancel()
-        clearFocusArtwork()
         artworkJob?.cancel()
         collectionsJob?.cancel()
         continueJob?.cancel()
@@ -197,7 +188,6 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
 
     override fun onDestroy() {
         destroyed = true
-        clearFocusArtwork()
         visible = false
         heroAutoJob?.cancel()
         loadJob?.cancel()
@@ -211,7 +201,7 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
                 delay(5_000L)
                 val holder = activeHeroHolder
                 if (visible && holder != null && holder.itemView.isAttachedToWindow &&
-                    holder.itemView.hasWindowFocus() && !homeList.hasFocus() && homeList.scrollState == RecyclerView.SCROLL_STATE_IDLE &&
+                    holder.itemView.hasWindowFocus() && (holder.itemView.hasFocus() || !homeList.hasFocus()) && browsePreview == null && homeList.scrollState == RecyclerView.SCROLL_STATE_IDLE &&
                     TvMotion.enabled(ctx)
                 ) {
                     holder.advanceReadyHero()
@@ -317,8 +307,6 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
         val hadHero = homeAdapter.keyAt(0) == "hero"
         if (firstMount) {
             container.removeAllViews()
-            container.addView(focusBackdrop, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-            container.addView(focusShade, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             container.addView(homeList, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }
         syncBlocks()
@@ -327,57 +315,12 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
         ) {
             homeList.selectedPosition = 0
             homeList.scrollToPosition(0)
-            if (visible && (firstMount || homeList.hasFocus())) nav.focusTopBar()
+            if (visible && (firstMount || homeList.hasFocus())) {
+                if (Theme.isArctic) focusHeroFromBar() else nav.focusTopBar()
+            }
         }
         homeList.post { updateHeroChrome() }
         enhanceArtwork()
-    }
-
-    private fun clearFocusArtwork() {
-        focusArtworkJob?.cancel()
-        focusArtworkJob = null
-        focusArtworkId = null
-        focusStaging?.let { nav.app.images.clear(it) }
-        focusStaging = null
-        nav.app.images.clear(focusBackdrop)
-        focusBackdrop.visibility = View.GONE
-        focusShade.visibility = View.GONE
-    }
-
-    private fun focusArtwork(item: MediaItem, card: View) {
-        if (!visible || destroyed || focusArtworkId == item.id) return
-        clearFocusArtwork()
-        focusArtworkId = item.id
-        focusArtworkJob = scope.launch {
-            delay(350L)
-            if (!card.hasFocus() || focusArtworkId != item.id) return@launch
-            val staging = FixedSizeImageView(ctx)
-            focusStaging = staging
-            val width = if (TvMotion.isConstrained(ctx)) 1280 else 1920
-            val url = nav.app.douban.landscapeBackdrop(item)
-            val preferred = nav.app.artwork.backdrop(item)
-            val urls = listOfNotNull(preferred, url).distinct()
-            for (candidate in urls) {
-                if (!visible || destroyed || !card.hasFocus() || focusArtworkId != item.id) break
-                val loaded = kotlinx.coroutines.suspendCancellableCoroutine<Boolean> { c ->
-                    nav.app.images.load(staging, candidate, width, width * 9 / 16, priority = true) { ok ->
-                        if (c.isActive) c.resumeWith(Result.success(ok))
-                    }
-                }
-                ensureActive()
-                val d = staging.drawable
-                if (loaded && d != null && d.intrinsicWidth >= 1000 && d.intrinsicHeight >= 560 &&
-                    d.intrinsicWidth.toFloat() / d.intrinsicHeight in 1.5f..2.4f &&
-                    card.hasFocus() && visible && focusArtworkId == item.id) {
-                    focusBackdrop.setImageDrawable(d)
-                    focusBackdrop.visibility = View.VISIBLE
-                    focusShade.visibility = View.VISIBLE
-                    break
-                }
-            }
-            nav.app.images.clear(staging)
-            if (focusStaging === staging) focusStaging = null
-        }
     }
 
     private fun enhanceArtwork() {
@@ -529,6 +472,7 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
         override fun onViewAttachedToWindow(holder: RecyclerView.ViewHolder) {
             if (holder is HeroViewHolder) {
                 activeHeroHolder = holder
+                holder.showBrowsingPreview(browsePreview)
                 homeList.post { updateHeroChrome() }
             }
         }
@@ -554,6 +498,8 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
         private val readyImages = HashSet<String>()
         private val heroUrls = HashMap<String, String?>()
         private var visibleImage: FixedSizeImageView? = null
+        private val heroScrims = ArrayList<View>()
+        private var previewItem: MediaItem? = null
         private val titleTv = Theme.artworkLabel(ctx, sp = 40f, bold = true, maxLines = 2)
         private val scoreTv = Theme.label(ctx, sp = 13.5f, color = Theme.AMBER_400, bold = true)
         private val metaTv = Theme.artworkLabel(ctx, sp = 13.5f, maxLines = 1)
@@ -628,6 +574,7 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
             card.addView(sideScrim, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             card.addView(bottomScrim, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (h * 0.46f).toInt(), Gravity.BOTTOM))
             card.addView(topScrim, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (h * 0.27f).toInt(), Gravity.TOP))
+            heroScrims.addAll(listOf(sideScrim, bottomScrim, topScrim))
 
             val maxTextW = (m.innerW * 0.54f).toInt()
             val col = LinearLayout(ctx).apply {
@@ -894,11 +841,21 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
             }
         }
 
+        fun showBrowsingPreview(item: MediaItem?) {
+            if (previewItem?.id == item?.id && previewItem == item) return
+            previewItem = item
+            card.setBackgroundColor(if (item == null) Theme.INK_950 else Color.TRANSPARENT)
+            backdropLayer.visibility = if (item == null) View.VISIBLE else View.INVISIBLE
+            heroScrims.forEach { it.visibility = if (item == null) View.VISIBLE else View.INVISIBLE }
+            renderCurrent(animate = false)
+        }
+
         fun renderCurrent(animate: Boolean) {
             if (currentItems.isEmpty()) return
-            val item = currentItems[heroIndex.coerceIn(0, currentItems.lastIndex)]
-            heroId = item.id
-            showHeroImage(item.id, animate)
+            val featured = currentItems[heroIndex.coerceIn(0, currentItems.lastIndex)]
+            heroId = featured.id
+            val item = previewItem ?: featured
+            if (previewItem == null) showHeroImage(featured.id, animate)
             thumbnailViews.forEachIndexed { index, (frame, image) ->
                 frame.isSelected = index == heroIndex
                 // Independent of ImageLoader's view-alpha animation.
@@ -1036,10 +993,6 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
             val h = history[item.id]
             val sub = if (h != null) Rules.progressText(item, h) else null
             val pct = h?.let { Rules.progressPercent(it) }
-            holder.card.onArtworkFocus = { focused ->
-                if (focused) focusArtwork(item, holder.card)
-                else if (focusArtworkId == item.id) clearFocusArtwork()
-            }
             holder.card.bind(nav.app, item, sub, pct)
             holder.card.setOnClickListener {
                 if (h != null) nav.openPlayer(item.id) else nav.openDetail(item.id)
@@ -1047,7 +1000,6 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
         }
 
         override fun onViewRecycled(holder: VH) {
-            holder.card.onArtworkFocus = null
             super.onViewRecycled(holder)
         }
 
