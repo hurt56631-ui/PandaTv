@@ -27,14 +27,16 @@ class CollectionScreen(ctx: Context, nav: Navigator, private val spec: DoubanCol
     private val more = Theme.pillButton(ctx, "加载更多")
     private val status = Theme.label(ctx, "", sp = 13f, color = Theme.PAPER_70)
     private val grid = Theme.verticalGrid(ctx, root).apply {
-        setNumColumns(4)
-        setHorizontalSpacing(m.wideGapH)
+        setNumColumns(6)
+        setHorizontalSpacing(m.gridGapH)
         setVerticalSpacing(m.gridGapV)
         setPadding(m.pageH, Theme.dp(ctx, 12), m.pageH, Theme.dp(ctx, 12))
     }
     private val adapter = object : RecyclerView.Adapter<CardHolder>() {
+        init { setHasStableIds(true) }
+        override fun getItemId(position: Int): Long = items[position].id.hashCode().toLong()
         override fun getItemCount() = items.size
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) = CardHolder(MediaCardView(ctx, true))
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) = CardHolder(MediaCardView(ctx, false))
         override fun onBindViewHolder(holder: CardHolder, position: Int) {
             val item = items[position]
             holder.card.bind(nav.app, item)
@@ -55,7 +57,7 @@ class CollectionScreen(ctx: Context, nav: Navigator, private val spec: DoubanCol
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         root.addView(header)
         grid.adapter = adapter
-        Theme.bindGridHeaderNavigation(grid, columns = 4, onReachEnd = { _, _ -> loadMore() }) { back }
+        Theme.bindGridHeaderNavigation(grid, columns = 6, onReachEnd = { _, _ -> loadMore() }) { back }
         root.addView(grid, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         val footer = LinearLayout(ctx).apply {
             gravity = android.view.Gravity.CENTER
@@ -77,7 +79,7 @@ class CollectionScreen(ctx: Context, nav: Navigator, private val spec: DoubanCol
         status.text = "正在加载片单…"
         scope.launch {
             try {
-                val page = nav.app.douban.collectionPage(spec, start)
+                val page = withTimeout(30_000L) { nav.app.douban.collectionPage(spec, start) }
                 ensureActive()
                 if (destroyed) return@launch
                 val seen = items.map { it.id }.toMutableSet()
@@ -88,7 +90,8 @@ class CollectionScreen(ctx: Context, nav: Navigator, private val spec: DoubanCol
                 offset = page.nextOffset
                 status.text = if (offset == null) "已加载全部可用影视" else "已加载 ${items.size} 部"
                 more.visibility = if (offset == null) View.GONE else View.VISIBLE
-            } catch (e: CancellationException) { throw e }
+            } catch (e: TimeoutCancellationException) { status.text = "加载超时，请重试" }
+            catch (e: CancellationException) { throw e }
             catch (_: Exception) { status.text = "加载失败，请重试" }
             finally { loading = false }
         }
