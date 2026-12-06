@@ -124,16 +124,13 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
         heroAutoJob?.cancel()
         heroAutoJob = scope.launch {
             while (!destroyed && visible) {
-                delay(7_500L)
+                delay(1_000L)
                 val holder = activeHeroHolder
-                val heroItems = feed?.hero ?: emptyList()
                 if (visible && holder != null && holder.itemView.isAttachedToWindow &&
                     holder.itemView.hasWindowFocus() && !holder.itemView.hasFocus() && homeList.scrollState == RecyclerView.SCROLL_STATE_IDLE &&
-                    TvMotion.enabled(ctx) &&
-                    heroItems.size > 1
+                    TvMotion.enabled(ctx)
                 ) {
-                    heroIndex = (heroIndex + 1) % heroItems.size
-                    holder.renderCurrent(animate = true)
+                    holder.advanceReadyHero()
                 }
             }
         }
@@ -364,7 +361,10 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
     private inner class HeroViewHolder : RecyclerView.ViewHolder(buildHeroOuter()) {
         private val outer = itemView as HeroWrapperView
         private val card = FrameLayout(ctx)
-        private val backdrop = FixedSizeImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+        private val backdropLayer = FrameLayout(ctx)
+        private val heroImages = LinkedHashMap<String, FixedSizeImageView>()
+        private val readyImages = HashSet<String>()
+        private var visibleImage: FixedSizeImageView? = null
         private val titleTv = Theme.label(ctx, sp = 40f, color = Theme.PAPER_100, bold = true, maxLines = 2)
         private val scoreTv = Theme.label(ctx, sp = 13.5f, color = Theme.AMBER_400, bold = true)
         private val metaTv = Theme.label(ctx, sp = 13.5f, color = Theme.PAPER_70, maxLines = 1)
@@ -409,7 +409,7 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
             card.setBackgroundColor(Theme.INK_950)
             card.clipChildren = false
             card.clipToPadding = false
-            card.addView(backdrop, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            card.addView(backdropLayer, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
             // Like desktop: edge-to-edge artwork, left text scrim and a seamless bottom fade.
             // Fade into the active page color instead of forcing a black rectangle in light mode.
@@ -523,9 +523,10 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
             }
         }
 
-        fun bind(items: List<MediaItem>) {
+        fun bind(feedItems: List<MediaItem>) {
+            val items = feedItems.take(5)
             val changed = items != currentItems
-            val previewsChanged = items.map { it.id } != currentItems.map { it.id }
+            val previewsChanged = items.map { it.id to Rules.wideImage(it) } != currentItems.map { it.id to Rules.wideImage(it) }
             currentItems = items
             if (items.isEmpty()) return
             heroIndex = if (heroId == null) heroIndex.coerceIn(items.indices)
@@ -535,9 +536,83 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
             nextBtn.visibility = multiVis
             counterTv.visibility = multiVis
             thumbnails.visibility = multiVis
-            if (previewsChanged) rebuildThumbnails()
+            if (previewsChanged) {
+                preloadHeroImages()
+                rebuildThumbnails()
+            }
             if (changed || titleTv.text.isEmpty()) {
                 renderCurrent(animate = false)
+            }
+        }
+
+        // Keep the five featured images decoded in their own views. A fast carousel must
+        // not cancel and restart the same slow network request on every one-second tick.
+        private fun preloadHeroImages() {
+            heroImages.values.forEach { nav.app.images.clear(it) }
+            backdropLayer.removeAllViews()
+            heroImages.clear()
+            readyImages.clear()
+            visibleImage = null
+            val width = if (TvMotion.isConstrained(ctx)) 960 else 1280
+            currentItems.take(5).forEach { item ->
+                val image = FixedSizeImageView(ctx).apply {
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    imageAlpha = if (item.backdrop.isNullOrBlank()) 110 else 255
+                    visibility = View.INVISIBLE
+                }
+                heroImages[item.id] = image
+                backdropLayer.addView(image, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                nav.app.images.load(image, Rules.wideImage(item), width, width * 9 / 16) { ok ->
+                    if (heroImages[item.id] === image) {
+                        // ImageLoader's initial-load fade is separate from the carousel.
+                        image.animate().cancel()
+                        image.alpha = 1f
+                        if (ok) {
+                            readyImages.add(item.id)
+                            if (heroId == item.id) showHeroImage(item.id, animate = true)
+                        }
+                    }
+                }
+            }
+        }
+
+        private fun showHeroImage(id: String, animate: Boolean) {
+            val target = heroImages[id]?.takeIf { id in readyImages }
+            val previous = visibleImage
+            if (target === previous) return
+            // Cancel any interrupted fade and make its final state deterministic.
+            heroImages.values.forEach { image ->
+                image.animate().cancel()
+                image.alpha = 1f
+                image.visibility = if (image === previous || image === target) View.VISIBLE else View.INVISIBLE
+            }
+            visibleImage = target
+            if (target == null) {
+                previous?.visibility = View.INVISIBLE
+                return
+            }
+            target.bringToFront()
+            if (previous != null && animate && TvMotion.enabled(ctx)) {
+                target.alpha = 0f
+                target.animate().alpha(1f).setDuration(250L).setInterpolator(Theme.decelerate)
+                    .withEndAction { if (visibleImage === target) previous.visibility = View.INVISIBLE }
+                    .start()
+            } else {
+                previous?.visibility = View.INVISIBLE
+            }
+        }
+
+        fun advanceReadyHero() {
+            if (currentItems.size < 2) return
+            // Never show the next title with the previous picture. Slow/unavailable
+            // artwork is skipped until it has actually loaded.
+            for (step in 1 until currentItems.size) {
+                val next = (heroIndex + step) % currentItems.size
+                if (currentItems[next].id in readyImages) {
+                    heroIndex = next
+                    renderCurrent(animate = true)
+                    return
+                }
             }
         }
 
@@ -593,8 +668,7 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
             if (currentItems.isEmpty()) return
             val item = currentItems[heroIndex.coerceIn(0, currentItems.lastIndex)]
             heroId = item.id
-            backdrop.imageAlpha = if (item.backdrop.isNullOrBlank()) 110 else 255
-            nav.app.images.load(backdrop, Rules.wideImage(item), 1280, 720)
+            showHeroImage(item.id, animate)
             thumbnailViews.forEachIndexed { index, (frame, image) ->
                 frame.isSelected = index == heroIndex
                 image.alpha = if (frame.isSelected) 1f else 0.62f
