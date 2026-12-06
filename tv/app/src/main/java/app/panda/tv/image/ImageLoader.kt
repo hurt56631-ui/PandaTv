@@ -34,7 +34,7 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.coroutineContext
 
-class ImageLoader(context: Context) {
+class ImageLoader(context: Context, private val artwork: app.panda.tv.data.TmdbArtwork? = null) {
     private val cacheDir = File(context.cacheDir, "images").apply { mkdirs() }
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -85,7 +85,7 @@ class ImageLoader(context: Context) {
         priority: Boolean = false,
         onResult: ((Boolean) -> Unit)? = null,
     ) {
-        val validUrl = Normalize.imageUrl(rawUrl)?.let { u ->
+        val validUrl = (Normalize.imageUrl(rawUrl) ?: artwork?.imageUrl(rawUrl))?.let { u ->
             if (u.startsWith("http://")) "https://${u.substring(7)}" else u
         }
         if (validUrl == null) {
@@ -235,7 +235,7 @@ class ImageLoader(context: Context) {
                     try {
                         if (resp.statusCode in 400..499 && resp.statusCode !in setOf(408, 429)) return@withContext null
                         if (resp.statusCode !in 200..299) continue
-                        val finalNorm = Normalize.imageUrl(resp.finalUrl)
+                        val finalNorm = Normalize.imageUrl(resp.finalUrl) ?: artwork?.imageUrl(resp.finalUrl)
                         if (finalNorm == null || !finalNorm.startsWith("https://")) return@withContext null
                         val ctype = resp.contentType.lowercase(java.util.Locale.US)
                         if (!ctype.startsWith("image/") || ctype.contains("avif")) return@withContext null
@@ -299,7 +299,7 @@ class ImageLoader(context: Context) {
 
         val opts = BitmapFactory.Options().apply {
             inSampleSize = calcSampleSize(bounds.outWidth, bounds.outHeight, reqW, reqH)
-            inPreferredConfig = if (circleTopCrop) Bitmap.Config.ARGB_8888 else Bitmap.Config.RGB_565
+            inPreferredConfig = if (circleTopCrop || reqW >= 1200) Bitmap.Config.ARGB_8888 else Bitmap.Config.RGB_565
             inTempStorage = tempBuf
         }
         val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
