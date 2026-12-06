@@ -88,7 +88,6 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
 
     private val homeAdapter = HomeAdapter()
     private var feed: HomeFeed? = null
-    private var continuePairs: List<Pair<MediaItem, HistoryEntry>> = emptyList()
     private var heroIndex = saved?.getInt("hero") ?: 0
     private var heroId = saved?.getString("heroId")
     private var restoreShelf = saved?.getString("shelf")
@@ -150,7 +149,6 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
         putString("heroId", heroId)
     }
     private var loadJob: Job? = null
-    private var continueJob: Job? = null
     private var heroAutoJob: Job? = null
     private var artworkJob: Job? = null
     private var collectionsJob: Job? = null
@@ -159,6 +157,7 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
     private val enhancedArtwork = HashMap<String, String>()
     private var lastHeroKeyAt = 0L
     private var artworkGeneration = 0
+    private var artworkIds: List<String> = emptyList()
     private var visible = false
     private var destroyed = false
     private var activeHeroHolder: HeroViewHolder? = null
@@ -177,7 +176,6 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
     override fun onShown() {
         visible = true
         updateHeroChrome()
-        if (feed != null) refreshContinue()
         startHeroAutoCycle()
         enhanceArtwork()
         refreshCollections()
@@ -189,7 +187,6 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
         heroAutoJob?.cancel()
         artworkJob?.cancel()
         collectionsJob?.cancel()
-        continueJob?.cancel()
     }
 
     override fun onDestroy() {
@@ -210,7 +207,7 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
                     holder.itemView.hasWindowFocus() && (holder.itemView.hasFocus() || !homeList.hasFocus()) && browsePreview == null && homeList.scrollState == RecyclerView.SCROLL_STATE_IDLE &&
                     android.os.SystemClock.uptimeMillis() - lastHeroKeyAt >= 5_000L
                 ) {
-                    holder.advanceReadyHero()
+                    if (heroAtTop()) holder.advanceReadyHero()
                 }
             }
         }
@@ -231,7 +228,6 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
                 }
                 if (destroyed) return@launch
                 feed = initial
-                refreshContinue()
                 showFeed()
             } catch (t: Throwable) {
                 if (!destroyed && feed == null) {
@@ -260,51 +256,6 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
             finally {
                 collectionsLoading = false
                 if (visible && !destroyed) syncBlocks()
-            }
-        }
-    }
-
-    private fun enrichEpisodes(item: MediaItem): MediaItem {
-        if (item.episodes != null) return item
-        return nav.app.playback.knownAvailability(item.id)?.applyTo(item) ?: item
-    }
-
-    private fun refreshContinue() {
-        continueJob?.cancel()
-        if (!visible) return
-        val entries = Rules.continuing(nav.app.userStore.get().history).take(14)
-        if (entries.isEmpty()) {
-            if (continuePairs.isNotEmpty()) {
-                continuePairs = emptyList()
-                syncBlocks()
-            }
-            return
-        }
-        continueJob = scope.launch {
-            val items = runCatching { nav.app.douban.byIds(entries.map { it.id }) }.getOrNull() ?: return@launch
-            ensureActive()
-            if (destroyed) return@launch
-            val map = items.associateBy { it.id }
-            continuePairs = entries.mapNotNull { h -> map[h.id]?.let { enrichEpisodes(it) to h } }
-            syncBlocks()
-
-            val unresolvedSeries = continuePairs
-                .map { it.first }
-                .filter { it.episodes == null && it.type != MediaType.MOVIE }
-                .take(4)
-            if (unresolvedSeries.isNotEmpty()) {
-                var updatedAny = false
-                for (series in unresolvedSeries) {
-                    val avail = runCatching {
-                        nav.app.playback.availability(series, nav.app.douban.workHints(series.id))
-                    }.getOrNull()
-                    ensureActive()
-                    if (avail?.episodes != null) updatedAny = true
-                }
-                if (!destroyed && updatedAny) {
-                    continuePairs = entries.mapNotNull { h -> map[h.id]?.let { enrichEpisodes(it) to h } }
-                    syncBlocks()
-                }
             }
         }
     }
@@ -339,6 +290,9 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
         if (!visible || destroyed) return
         val items = feed?.hero.orEmpty()
         if (items.isEmpty()) return
+        val ids = items.map { it.id }
+        if (artworkJob?.isActive == true && artworkIds == ids) return
+        artworkIds = ids
         artworkJob?.cancel()
         val generation = ++artworkGeneration
         artworkJob = scope.launch {
@@ -481,6 +435,7 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
             if (holder is HeroViewHolder) {
                 activeHeroHolder = holder
                 holder.showBrowsingPreview(browsePreview)
+                holder.resumeArtwork()
                 homeList.post { updateHeroChrome() }
             }
         }
@@ -545,6 +500,7 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
         }
         private var currentItems: List<MediaItem> = emptyList()
         private val failedImages = HashSet<String>()
+        private val upgradeImages = HashMap<String, FixedSizeImageView>()
         private val topEscape = View.OnKeyListener { _, keyCode, event ->
             if (event.action == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_DPAD_UP) {
                 if (homeList.selectedPosition != 0 || outer.top < -Theme.dp(ctx, 4)) {
@@ -674,6 +630,11 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
             }
         }
 
+        fun resumeArtwork() {
+            preloadHeroImages()
+            currentItems.forEach { item -> enhancedArtwork[item.id]?.let { upgradeArtwork(item.id, it) } }
+        }
+
         fun releaseImages() {
             clearHeroImages()
             failedImages.clear()
@@ -682,6 +643,8 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
 
         private fun clearHeroImages() {
             heroImages.values.forEach { nav.app.images.clear(it) }
+            upgradeImages.values.forEach { nav.app.images.clear(it) }
+            upgradeImages.clear()
             backdropLayer.removeAllViews()
             heroImages.clear()
             readyImages.clear()
@@ -698,6 +661,9 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
             val upcoming = (1 until n).map { currentItems[(heroIndex + it) % n] }
                 .filter { url(it) != null && it.id !in failedImages }.take(2)
             val desired = (listOf(selected) + upcoming).associate { it.id to url(it) }
+            for (id in upgradeImages.keys.toList()) {
+                if (!desired.containsKey(id)) upgradeImages.remove(id)?.let { nav.app.images.clear(it) }
+            }
             for (id in heroImages.keys.toList()) {
                 if (!desired.containsKey(id) || (desired[id] != heroUrls[id] && id !in readyImages)) {
                     val old = heroImages.remove(id) ?: continue
@@ -730,7 +696,11 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
                         if (heroId == id) showHeroImage(id, animate = false)
                     } else {
                         failedImages.add(id)
+                        heroImages.remove(id)
+                        heroUrls.remove(id)
+                        readyImages.remove(id)
                         nav.app.images.clear(image)
+                        backdropLayer.removeView(image)
                         // Try a later candidate instead of restarting the same failed photo.
                         outer.post { if (outer.isAttachedToWindow && !destroyed) preloadHeroImages() }
                     }
@@ -740,8 +710,40 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
 
         fun upgradeArtwork(id: String, url: String) {
             enhancedArtwork[id] = url
-            failedImages.remove(id)
-            preloadHeroImages()
+            if (heroUrls[id] != url) failedImages.remove(id)
+            val previous = heroImages[id]
+            if (previous == null || id !in readyImages) {
+                preloadHeroImages()
+                return
+            }
+            if (heroUrls[id] == url || upgradeImages.containsKey(id)) return
+            // Replace only after the new file is decoded and validated.
+            val replacement = FixedSizeImageView(ctx).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                visibility = View.INVISIBLE
+            }
+            upgradeImages[id] = replacement
+            val width = if (TvMotion.isConstrained(ctx)) 1280 else 1920
+            nav.app.images.load(replacement, url, width, width * 9 / 16, priority = true) { ok ->
+                if (upgradeImages[id] !== replacement) return@load
+                upgradeImages.remove(id)
+                val d = replacement.drawable
+                if (!ok || d == null || d.intrinsicWidth < 1000 || d.intrinsicHeight < 560 ||
+                    d.intrinsicWidth.toFloat() / d.intrinsicHeight !in 1.5f..2.4f ||
+                    heroImages[id] !== previous || destroyed) {
+                    nav.app.images.clear(replacement)
+                    return@load
+                }
+                replacement.animate().cancel()
+                replacement.alpha = 1f
+                backdropLayer.addView(replacement, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                heroImages[id] = replacement
+                heroUrls[id] = url
+                if (visibleImage === previous) visibleImage = null
+                nav.app.images.clear(previous)
+                backdropLayer.removeView(previous)
+                if (heroId == id) showHeroImage(id, animate = false)
+            }
         }
 
         private fun showHeroImage(id: String, animate: Boolean) {
