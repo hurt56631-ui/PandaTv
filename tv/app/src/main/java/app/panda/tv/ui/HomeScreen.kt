@@ -48,7 +48,7 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
 
     private val homeList = Theme.homeVerticalList(ctx, container).apply {
         setVerticalSpacing(Theme.dp(ctx, 26))
-        setPadding(0, Theme.dp(ctx, 8), 0, Theme.dp(ctx, 44))
+        setPadding(0, 0, 0, Theme.dp(ctx, 44))
         setOnKeyInterceptListener { event ->
             val direction = when (event.keyCode) {
                 KeyEvent.KEYCODE_DPAD_LEFT -> View.FOCUS_LEFT
@@ -365,10 +365,10 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
         private val outer = itemView as HeroWrapperView
         private val card = FrameLayout(ctx)
         private val backdrop = FixedSizeImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
-        private val titleTv = Theme.label(ctx, sp = 27f, color = Theme.PAPER_100, bold = true, maxLines = 1)
+        private val titleTv = Theme.label(ctx, sp = 40f, color = Theme.PAPER_100, bold = true, maxLines = 2)
         private val scoreTv = Theme.label(ctx, sp = 13.5f, color = Theme.AMBER_400, bold = true)
         private val metaTv = Theme.label(ctx, sp = 13.5f, color = Theme.PAPER_70, maxLines = 1)
-        private val synTv = Theme.label(ctx, sp = 13f, color = Theme.PAPER_70, maxLines = 2).apply {
+        private val synTv = Theme.label(ctx, sp = 15f, color = Theme.PAPER_70, maxLines = 2).apply {
             setLineSpacing(Theme.dp(ctx, 3).toFloat(), 1f)
         }
         val primaryButton = Theme.pillButton(ctx, Copy.Action.PLAY, primary = true, icon = TvIcon.PLAY, padH = 20, padV = 9, sp = 14f)
@@ -381,41 +381,67 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
         }
         private val counterTv = Theme.label(ctx, sp = 12f, color = Theme.PAPER_70).apply {
             setPadding(Theme.dp(ctx, 10), Theme.dp(ctx, 4), Theme.dp(ctx, 10), Theme.dp(ctx, 4))
-            background = Theme.box(0x990E0D0B.toInt(), Theme.LINE, radiusDp = 999, ctx = ctx)
+            background = Theme.box(Theme.INK_900, Theme.LINE, radiusDp = 999, ctx = ctx)
         }
         private var currentItems: List<MediaItem> = emptyList()
+        private val thumbnails = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false
+            clipToPadding = false
+        }
+        private val thumbnailViews = ArrayList<Pair<FrameLayout, FixedSizeImageView>>()
+        private val topEscape = View.OnKeyListener { _, keyCode, event ->
+            if (event.action == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+                if (homeList.selectedPosition != 0 || outer.top < -Theme.dp(ctx, 4)) {
+                    homeList.setSelectedPositionSmooth(0)
+                } else {
+                    nav.focusTopBar()
+                }
+                true
+            } else false
+        }
 
         init {
-            val h = (m.screenH * 0.45f).toInt().coerceIn(Theme.dp(ctx, 224), Theme.dp(ctx, 258))
+            val h = (m.screenH * 0.66f).toInt().coerceAtLeast(Theme.dp(ctx, 300))
             outer.primaryFocusTarget = primaryButton
             card.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, h)
-            card.background = Theme.box(Theme.INK_900, Theme.LINE, radiusDp = 20, ctx = ctx)
-            card.clipToOutline = true
+            card.setBackgroundColor(Theme.INK_950)
+            card.clipChildren = false
+            card.clipToPadding = false
             card.addView(backdrop, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
-            // Clean left-focused scrim so right 55% of hero artwork stays bright & luminous
+            // Like desktop: edge-to-edge artwork, left text scrim and a seamless bottom fade.
+            // Fade into the active page color instead of forcing a black rectangle in light mode.
             val sideScrim = View(ctx).apply {
                 background = GradientDrawable(
                     GradientDrawable.Orientation.LEFT_RIGHT,
-                    intArrayOf(0xEC0E0D0B.toInt(), 0x990E0D0B.toInt(), 0x0D0E0D0B),
+                    intArrayOf(Theme.surfaceTint(250), Theme.surfaceTint(220), Theme.surfaceTint(58), Theme.surfaceTint(0)),
                 )
             }
             val bottomScrim = View(ctx).apply {
                 background = GradientDrawable(
                     GradientDrawable.Orientation.BOTTOM_TOP,
-                    intArrayOf(0xCC0E0D0B.toInt(), Color.TRANSPARENT),
+                    intArrayOf(Theme.INK_950, Theme.surfaceTint(226), Theme.surfaceTint(96), Theme.surfaceTint(0)),
+                )
+            }
+            val topScrim = View(ctx).apply {
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(Theme.surfaceTint(190), Theme.surfaceTint(0)),
                 )
             }
             card.addView(sideScrim, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-            card.addView(bottomScrim, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (h * 0.48f).toInt(), Gravity.BOTTOM))
+            card.addView(bottomScrim, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (h * 0.64f).toInt(), Gravity.BOTTOM))
+            card.addView(topScrim, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (h * 0.19f).toInt(), Gravity.TOP))
 
-            val maxTextW = (m.innerW * 0.58f).toInt()
+            val maxTextW = (m.innerW * 0.54f).toInt()
             val col = LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.BOTTOM
                 clipChildren = false
                 clipToPadding = false
-                setPadding(Theme.dp(ctx, 28), Theme.dp(ctx, 16), Theme.dp(ctx, 28), Theme.dp(ctx, 20))
+                setPadding(m.pageH, Theme.dp(ctx, 20), m.pageH, Theme.dp(ctx, 30))
             }
             col.addView(titleTv, LinearLayout.LayoutParams(maxTextW, ViewGroup.LayoutParams.WRAP_CONTENT))
 
@@ -437,7 +463,7 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
             metaRow.addView(metaTv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             col.addView(metaRow)
 
-            synTv.layoutParams = LinearLayout.LayoutParams((m.innerW * 0.54f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            synTv.layoutParams = LinearLayout.LayoutParams(maxTextW, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = Theme.dp(ctx, 8)
             }
             col.addView(synTv)
@@ -464,16 +490,6 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
                 rightMargin = Theme.dp(ctx, 12)
             }
 
-            val topEscape = View.OnKeyListener { _, keyCode, event ->
-                if (event.action == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_DPAD_UP) {
-                    if (homeList.selectedPosition != 0 || outer.top < -Theme.dp(ctx, 4)) {
-                        homeList.setSelectedPositionSmooth(0)
-                    } else {
-                        nav.focusTopBar()
-                    }
-                    true
-                } else false
-            }
             primaryButton.setOnKeyListener(topEscape)
             detailBtn.setOnKeyListener(topEscape)
             prevBtn.setOnKeyListener(topEscape)
@@ -486,6 +502,13 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
             btnRow.addView(counterTv)
             col.addView(btnRow)
             card.addView(col, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            card.addView(thumbnails, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.END,
+            ).apply {
+                rightMargin = m.pageH
+                bottomMargin = Theme.dp(ctx, 30)
+            })
             outer.addView(card)
 
             prevBtn.setOnClickListener {
@@ -502,6 +525,7 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
 
         fun bind(items: List<MediaItem>) {
             val changed = items != currentItems
+            val previewsChanged = items.map { it.id } != currentItems.map { it.id }
             currentItems = items
             if (items.isEmpty()) return
             heroIndex = if (heroId == null) heroIndex.coerceIn(items.indices)
@@ -510,8 +534,58 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
             prevBtn.visibility = multiVis
             nextBtn.visibility = multiVis
             counterTv.visibility = multiVis
+            thumbnails.visibility = multiVis
+            if (previewsChanged) rebuildThumbnails()
             if (changed || titleTv.text.isEmpty()) {
                 renderCurrent(animate = false)
+            }
+        }
+
+        private fun rebuildThumbnails() {
+            val focusedTag = thumbnails.findFocus()?.tag
+            thumbnailViews.forEach { (_, image) -> nav.app.images.cancelPending(image) }
+            thumbnails.removeAllViews()
+            thumbnailViews.clear()
+            val gap = Theme.dp(ctx, 7)
+            val thumbW = minOf(Theme.dp(ctx, 72), ((m.innerW * 0.37f).toInt() - 4 * gap) / 5)
+                .coerceAtLeast(Theme.dp(ctx, 32))
+            val thumbH = thumbW * 9 / 16
+            // Featured feeds normally have five entries. Keep all entries reachable
+            // through previous/next even if the upstream feed supplies more than five.
+            currentItems.take(5).forEachIndexed { index, entry ->
+                val frame = FrameLayout(ctx).apply {
+                    tag = "hero-preview-" + entry.id
+                    contentDescription = entry.title
+                    isFocusable = true
+                    isFocusableInTouchMode = true
+                    isClickable = true
+                    setPadding(Theme.dp(ctx, 2), Theme.dp(ctx, 2), Theme.dp(ctx, 2), Theme.dp(ctx, 2))
+                    background = Theme.focusBox(ctx, Theme.INK_900, Theme.INK_850,
+                        Theme.LINE, Theme.BAMBOO_400, selectedBg = Theme.BAMBOO_SOFT,
+                        selectedStroke = Theme.BAMBOO_400, radiusDp = 7)
+                    layoutParams = LinearLayout.LayoutParams(thumbW, thumbH).apply {
+                        if (index != 0) leftMargin = gap
+                    }
+                    setOnKeyListener(topEscape)
+                    Theme.focusScale(this, 1.035f)
+                    setOnClickListener {
+                        val next = currentItems.indexOfFirst { it.id == entry.id }
+                        if (next >= 0) {
+                            heroIndex = next
+                            renderCurrent(animate = true)
+                        }
+                    }
+                }
+                val image = FixedSizeImageView(ctx).apply {
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    background = Theme.box(Theme.INK_900, radiusDp = 5, ctx = ctx)
+                    clipToOutline = true
+                }
+                frame.addView(image, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                nav.app.images.load(image, Rules.wideImage(entry), 240, 135)
+                thumbnails.addView(frame)
+                thumbnailViews.add(frame to image)
+                if (focusedTag != null && frame.tag == focusedTag) frame.requestFocus()
             }
         }
 
@@ -519,7 +593,12 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
             if (currentItems.isEmpty()) return
             val item = currentItems[heroIndex.coerceIn(0, currentItems.lastIndex)]
             heroId = item.id
+            backdrop.imageAlpha = if (item.backdrop.isNullOrBlank()) 110 else 255
             nav.app.images.load(backdrop, Rules.wideImage(item), 1280, 720)
+            thumbnailViews.forEachIndexed { index, (frame, image) ->
+                frame.isSelected = index == heroIndex
+                image.alpha = if (frame.isSelected) 1f else 0.62f
+            }
             titleTv.text = item.title
             val s = Rules.scoreText(item)
             scoreTv.visibility = if (s != null) View.VISIBLE else View.GONE
@@ -545,7 +624,7 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
         return HeroWrapperView(ctx).apply {
             clipChildren = false
             clipToPadding = false
-            setPadding(m.pageH, Theme.dp(ctx, 8), m.pageH, 0)
+            setPadding(0, 0, 0, 0)
             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
     }
