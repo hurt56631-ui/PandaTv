@@ -223,13 +223,14 @@ class DoubanDataSource(
         return read(start, 0)
     }
 
-    private suspend fun enrichHeroBackdrops(items: List<MediaItem>): List<MediaItem> = coroutineScope {
+    private suspend fun enrichHeroBackdrops(items: List<MediaItem>, count: Int, fallbackKind: String): List<MediaItem> = coroutineScope {
         items.mapIndexed { index, item ->
             async(Dispatchers.IO) {
-                if (index >= 2 || item.backdrop != null) return@async item
+                if (index >= count || item.backdrop != null) return@async item
                 runCatching {
                     val rawId = Normalize.subjectId(item.id)
-                    val photos = http.json(endpoint("movie/$rawId/photos", mapOf("count" to "8")), DETAIL_TTL, {
+                    val kind = store.get(item.id)?.kind ?: fallbackKind
+                    val photos = http.json(endpoint("$kind/$rawId/photos", mapOf("count" to "8")), DETAIL_TTL, {
                         Normalize.requiredArray(it, "photos")
                         it
                     })
@@ -289,13 +290,14 @@ class DoubanDataSource(
         if (result.lists.values.all { it.isEmpty() } && result.errors.isNotEmpty()) {
             throw result.errors.values.first()
         }
-        if (result.errors.isEmpty()) {
-            val complete = CachedHome(System.currentTimeMillis(), result.lists)
-            homeState = complete
-            saveHome(complete)
-        } else {
-            result.errors.forEach { (name, error) -> diagnostic("home:$name", error) }
+        if (result.lists.values.any { it.isNotEmpty() }) {
+            // Partial cold-start results are useful offline too. Mark them stale so
+            // the next online visit retries missing shelves rather than treating them as fresh.
+            val snapshot = CachedHome(if (result.errors.isEmpty()) System.currentTimeMillis() else 1L, result.lists)
+            homeState = snapshot
+            saveHome(snapshot)
         }
+        result.errors.forEach { (name, error) -> diagnostic("home:$name", error) }
         return buildFeed(result.lists, result.lists["movies"].orEmpty())
     }
 
@@ -340,24 +342,28 @@ class DoubanDataSource(
         }
         val lists = LinkedHashMap<String, List<MediaItem>>()
         val errors = LinkedHashMap<String, Throwable>()
-        var heroBackdropJob: Deferred<List<MediaItem>>? = null
+        val heroBackdropJobs = LinkedHashMap<String, Deferred<List<MediaItem>>>()
         repeat(tasks.size) {
             val (name, result) = replies.receive()
             val rows = result.getOrElse { error -> errors[name] = error; emptyList() }
             lists[name] = rows
-            if (name == "movies" && rows.isNotEmpty() && heroBackdropJob == null) {
-                heroBackdropJob = async(Dispatchers.IO) { enrichHeroBackdrops(rows) }
+            if (rows.isNotEmpty() && name in setOf("tv", "movies")) {
+                heroBackdropJobs[name] = async(Dispatchers.IO) {
+                    enrichHeroBackdrops(rows, if (name == "tv") 3 else 2, if (name == "tv") "tv" else "movie")
+                }
             }
             // Publish on the caller's context in receive order. The final return contains all replies.
             if (onUpdate != null && ("tv" in lists && "movies" in lists) && lists.values.any { it.isNotEmpty() }) {
                 onUpdate(buildFeed(lists, lists["movies"].orEmpty()))
             }
         }
-        val enrichedMovies = heroBackdropJob?.await()
-        if (enrichedMovies != null && enrichedMovies != lists["movies"]) {
-            lists["movies"] = enrichedMovies
-            if (onUpdate != null && ("tv" in lists && "movies" in lists) && lists.values.any { it.isNotEmpty() }) {
-                onUpdate(buildFeed(lists, enrichedMovies))
+        for ((name, job) in heroBackdropJobs) {
+            val enriched = job.await()
+            if (enriched != lists[name]) {
+                lists[name] = enriched
+                if (onUpdate != null && lists.values.any { it.isNotEmpty() }) {
+                    onUpdate(buildFeed(lists, lists["movies"].orEmpty()))
+                }
             }
         }
         AllListsResult(lists, errors)
@@ -435,9 +441,10 @@ class DoubanDataSource(
                 for (name in HOME_LISTS) {
                     val ids = Json.list(rawLists[name]).mapNotNull { it as? String }.take(14)
                     val items = ids.mapNotNull { store.get(it)?.item }
-                    if (items.isEmpty() || items.size * 2 < ids.size) return
+                    if (ids.isNotEmpty() && (items.isEmpty() || items.size * 2 < ids.size)) return
                     lists[name] = items
                 }
+                if (lists.values.all { it.isEmpty() }) return
                 val now = System.currentTimeMillis()
                 homeState = CachedHome(if (at > now) 0L else at, lists)
             } catch (_: Exception) {
