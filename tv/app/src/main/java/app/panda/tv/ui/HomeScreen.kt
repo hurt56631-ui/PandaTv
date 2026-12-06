@@ -47,8 +47,19 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
     private val widePool = RecyclerView.RecycledViewPool().apply { setMaxRecycledViews(1, 12) }
 
     private val homeList = Theme.homeVerticalList(ctx, container).apply {
-        setVerticalSpacing(Theme.dp(ctx, 26))
+        setVerticalSpacing(Theme.dp(ctx, 20))
         setPadding(0, 0, 0, Theme.dp(ctx, 44))
+        val barHeight = Theme.dp(ctx, 64) + (m.safeV - Theme.dp(ctx, 11)).coerceAtLeast(0)
+        Theme.alignLowEdge(this, barHeight)
+        addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                updateHeroChrome()
+            }
+
+            override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
+                if (newState == RecyclerView.SCROLL_STATE_DRAGGING) anchorHero = false
+            }
+        })
         setOnKeyInterceptListener { event ->
             val direction = when (event.keyCode) {
                 KeyEvent.KEYCODE_DPAD_LEFT -> View.FOCUS_LEFT
@@ -79,6 +90,51 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
     private var heroId = saved?.getString("heroId")
     private var restoreShelf = saved?.getString("shelf")
     private var lastShelf: String? = null
+    private var anchorHero = saved == null
+
+    fun heroAtTop(): Boolean {
+        val row = homeList.findViewHolderForAdapterPosition(0)?.itemView
+        return feed?.hero?.isNotEmpty() == true && (row == null && homeList.selectedPosition <= 0 ||
+            row != null && row.top >= -Theme.dp(ctx, 6))
+    }
+
+    private fun updateHeroChrome() {
+        if (visible && !destroyed) nav.setHomeHeroVisible(heroAtTop())
+    }
+
+    fun resetToHero() {
+        anchorHero = true
+        restoreShelf = null
+        pendingFocus = null
+        lastShelf = null
+        if (!visible || destroyed) return
+        if (homeAdapter.itemCount > 0) {
+            homeList.selectedPosition = 0
+            homeList.scrollToPosition(0)
+        }
+        nav.focusTopBar()
+        homeList.post { updateHeroChrome() }
+    }
+
+    fun focusHeroFromBar(): Boolean {
+        if (homeAdapter.itemCount == 0) return true
+        anchorHero = false
+        homeList.selectedPosition = 0
+        homeList.scrollToPosition(0)
+        homeList.post {
+            if (visible && !destroyed) {
+                val target = activeHeroHolder?.primaryButton
+                if (target != null && target.isShown) target.requestFocus()
+                else homeList.requestFocus()
+            }
+        }
+        return true
+    }
+
+    override fun dispatchRemoteKey(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && homeList.hasFocus()) anchorHero = false
+        return false
+    }
 
     override fun saveRoute() = super.saveRoute().apply {
         putString("shelf", restoreShelf ?: if (visible) homeAdapter.keyAt(homeList.selectedPosition) else lastShelf)
@@ -101,6 +157,7 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
 
     override fun onShown() {
         visible = true
+        updateHeroChrome()
         if (feed != null) refreshContinue()
         startHeroAutoCycle()
     }
@@ -215,29 +272,28 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
 
     private fun showFeed() {
         val firstMount = homeList.parent == null
-        val hadContentFocus = container.findFocus() != null
+        val hadHero = homeAdapter.keyAt(0) == "hero"
         if (firstMount) {
             container.removeAllViews()
             container.addView(homeList, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }
         syncBlocks()
-        if (firstMount && savedInitialFocusAbsent() && !hadContentFocus) {
-            homeList.post {
-                if (!container.isShown || !savedInitialFocusAbsent()) return@post
-                homeList.selectedPosition = 0
-                // Leave the initial focus on Home, not on a changing movie's Play
-                // button. Down enters the hero and pauses the carousel.
-                if (feed?.hero?.isNotEmpty() == true) nav.focusTopBar()
-                else homeList.requestFocus()
-            }
+        if (anchorHero && pendingFocus == null && restoreShelf == null && homeAdapter.itemCount > 0 &&
+            (firstMount || !hadHero && feed?.hero?.isNotEmpty() == true || homeList.selectedPosition > 0)
+        ) {
+            homeList.selectedPosition = 0
+            homeList.scrollToPosition(0)
+            if (visible && (firstMount || homeList.hasFocus())) nav.focusTopBar()
         }
+        homeList.post { updateHeroChrome() }
     }
-
-    private fun savedInitialFocusAbsent() = pendingFocus == null && restoreShelf == null && lastShelf == null
 
     private fun syncBlocks() {
         val current = feed ?: return
         val next = ArrayList<HomeBlock>()
+        val barHeight = Theme.dp(ctx, 64) + (m.safeV - Theme.dp(ctx, 11)).coerceAtLeast(0)
+        val padTop = if (current.hero.isEmpty()) barHeight else 0
+        if (homeList.paddingTop != padTop) homeList.setPadding(0, padTop, 0, Theme.dp(ctx, 44))
         if (current.hero.isNotEmpty()) {
             next.add(HomeBlock.Hero(current.hero))
         }
@@ -353,11 +409,17 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
         }
 
         override fun onViewAttachedToWindow(holder: RecyclerView.ViewHolder) {
-            if (holder is HeroViewHolder) activeHeroHolder = holder
+            if (holder is HeroViewHolder) {
+                activeHeroHolder = holder
+                homeList.post { updateHeroChrome() }
+            }
         }
 
         override fun onViewDetachedFromWindow(holder: RecyclerView.ViewHolder) {
-            if (holder === activeHeroHolder) activeHeroHolder = null
+            if (holder === activeHeroHolder) {
+                activeHeroHolder = null
+                homeList.post { updateHeroChrome() }
+            }
         }
 
         override fun onViewRecycled(holder: RecyclerView.ViewHolder) {
@@ -372,6 +434,7 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
         private val backdropLayer = FrameLayout(ctx)
         private val heroImages = LinkedHashMap<String, FixedSizeImageView>()
         private val readyImages = HashSet<String>()
+        private val heroUrls = HashMap<String, String?>()
         private var visibleImage: FixedSizeImageView? = null
         private val titleTv = Theme.label(ctx, sp = 40f, color = Theme.PAPER_100, bold = true, maxLines = 2)
         private val scoreTv = Theme.label(ctx, sp = 13.5f, color = Theme.AMBER_400, bold = true)
@@ -411,7 +474,7 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
         }
 
         init {
-            val h = (m.screenH * 0.66f).toInt().coerceAtLeast(Theme.dp(ctx, 300))
+            val h = (m.screenH * 0.74f).toInt().coerceAtLeast(Theme.dp(ctx, 300))
             outer.primaryFocusTarget = primaryButton
             card.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, h)
             card.setBackgroundColor(Theme.INK_950)
@@ -424,24 +487,29 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
             val sideScrim = View(ctx).apply {
                 background = GradientDrawable(
                     GradientDrawable.Orientation.LEFT_RIGHT,
-                    intArrayOf(Theme.surfaceTint(250), Theme.surfaceTint(220), Theme.surfaceTint(58), Theme.surfaceTint(0)),
+                    intArrayOf(Theme.surfaceTint(if (Theme.isLight) 192 else 218),
+                        Theme.surfaceTint(if (Theme.isLight) 112 else 155),
+                        Theme.surfaceTint(44), Theme.surfaceTint(0), Theme.surfaceTint(0),
+                        Theme.surfaceTint(0), Theme.surfaceTint(0)),
                 )
             }
             val bottomScrim = View(ctx).apply {
                 background = GradientDrawable(
                     GradientDrawable.Orientation.BOTTOM_TOP,
-                    intArrayOf(Theme.INK_950, Theme.surfaceTint(226), Theme.surfaceTint(96), Theme.surfaceTint(0)),
+                    intArrayOf(Theme.INK_950, Theme.surfaceTint(222),
+                        Theme.surfaceTint(145), Theme.surfaceTint(58), Theme.surfaceTint(0)),
                 )
             }
             val topScrim = View(ctx).apply {
                 background = GradientDrawable(
                     GradientDrawable.Orientation.TOP_BOTTOM,
-                    intArrayOf(Theme.surfaceTint(190), Theme.surfaceTint(0)),
+                    intArrayOf(Theme.surfaceTint(if (Theme.isLight) 145 else 160),
+                        Theme.surfaceTint(48), Theme.surfaceTint(0)),
                 )
             }
             card.addView(sideScrim, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-            card.addView(bottomScrim, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (h * 0.64f).toInt(), Gravity.BOTTOM))
-            card.addView(topScrim, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (h * 0.19f).toInt(), Gravity.TOP))
+            card.addView(bottomScrim, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (h * 0.46f).toInt(), Gravity.BOTTOM))
+            card.addView(topScrim, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (h * 0.27f).toInt(), Gravity.TOP))
 
             val maxTextW = (m.innerW * 0.54f).toInt()
             val col = LinearLayout(ctx).apply {
@@ -449,7 +517,7 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
                 gravity = Gravity.BOTTOM
                 clipChildren = false
                 clipToPadding = false
-                setPadding(m.pageH, Theme.dp(ctx, 20), m.pageH, Theme.dp(ctx, 30))
+                setPadding(m.pageH, Theme.dp(ctx, 90), m.pageH, Theme.dp(ctx, 30))
             }
             col.addView(titleTv, LinearLayout.LayoutParams(maxTextW, ViewGroup.LayoutParams.WRAP_CONTENT))
 
@@ -568,30 +636,51 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
             backdropLayer.removeAllViews()
             heroImages.clear()
             readyImages.clear()
+            heroUrls.clear()
             visibleImage = null
         }
 
         private fun preloadHeroImages() {
-            clearHeroImages()
-            val width = if (TvMotion.isConstrained(ctx)) 960 else 1280
-            currentItems.take(5).forEach { item ->
+            val desired = currentItems.associate { it.id to Rules.wideImage(it) }
+            // Preserve loaded images when only one title changes during incremental refresh.
+            for (id in heroImages.keys.toList()) {
+                if (!desired.containsKey(id) || desired[id] != heroUrls[id]) {
+                    val old = heroImages.remove(id) ?: continue
+                    if (visibleImage === old) visibleImage = null
+                    nav.app.images.clear(old)
+                    backdropLayer.removeView(old)
+                    heroUrls.remove(id)
+                    readyImages.remove(id)
+                }
+            }
+            val width = if (TvMotion.isConstrained(ctx)) 960 else if (m.screenW >= 1920) 1600 else 1280
+            val selected = currentItems.getOrNull(heroIndex)?.id
+            currentItems.sortedBy { if (it.id == selected) 0 else 1 }.forEach { item ->
+                if (heroImages.containsKey(item.id)) return@forEach
                 val image = FixedSizeImageView(ctx).apply {
                     scaleType = ImageView.ScaleType.CENTER_CROP
-                    imageAlpha = if (item.backdrop.isNullOrBlank()) 110 else 255
+                    imageAlpha = if (item.backdrop.isNullOrBlank()) 150 else 255
                     visibility = View.INVISIBLE
                 }
                 heroImages[item.id] = image
+                heroUrls[item.id] = Rules.wideImage(item)
                 backdropLayer.addView(image, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-                nav.app.images.load(image, Rules.wideImage(item), width, width * 9 / 16) { ok ->
-                    if (heroImages[item.id] === image) {
-                        // ImageLoader's initial-load fade is separate from the carousel.
-                        image.animate().cancel()
-                        image.alpha = 1f
-                        if (ok) {
-                            readyImages.add(item.id)
-                            if (heroId == item.id) showHeroImage(item.id, animate = true)
-                        }
+                fun ready(ok: Boolean) {
+                    if (heroImages[item.id] !== image) return
+                    image.animate().cancel()
+                    image.alpha = 1f
+                    if (ok) {
+                        readyImages.add(item.id)
+                        if (heroId == item.id) showHeroImage(item.id, animate = true)
                     }
+                }
+                val ambient = item.backdrop.isNullOrBlank()
+                nav.app.images.load(image, Rules.wideImage(item),
+                    if (ambient) 96 else width, if (ambient) 96 else width * 9 / 16, priority = true) { ok ->
+                    if (!ok && !ambient && !item.poster.isNullOrBlank() && heroImages[item.id] === image) {
+                        image.imageAlpha = 150
+                        nav.app.images.load(image, item.poster, 96, 96, priority = true, onResult = ::ready)
+                    } else ready(ok)
                 }
             }
         }
