@@ -138,6 +138,51 @@ class SettingsScreen(ctx: Context, nav: Navigator) : Screen(ctx, nav) {
             Theme.toggleAppearance(ctx)
         })
 
+        col.addView(sectionLabel("高清海报增强"))
+        val artworkStatus = Theme.label(ctx, if (nav.app.artwork.enabled()) "已启用" else "关闭", sp = 14f, color = Theme.BAMBOO_400)
+        col.addView(rowShell("TMDB 高清背景（可选）", trailing = artworkStatus) {
+            val settings = nav.app.artwork
+            val layout = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(Theme.dp(ctx, 20), Theme.dp(ctx, 8), Theme.dp(ctx, 20), Theme.dp(ctx, 8))
+            }
+            fun field(hint: String, value: String, secret: Boolean = false): android.widget.EditText {
+                val input = android.widget.EditText(ctx).apply {
+                    this.hint = hint
+                    setSingleLine(true)
+                    inputType = if (secret) android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+                        else android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+                    setText(value)
+                }
+                layout.addView(input)
+                return input
+            }
+            val enabled = android.widget.CheckBox(ctx).apply {
+                text = "启用高清图片增强"
+                isChecked = settings.enabled()
+            }
+            layout.addView(enabled)
+            val key = field("TMDB v3 API Key（32位）", settings.key(), true)
+            val api = field("API 地址", settings.apiBase())
+            val images = field("图片 CDN 地址", settings.imageBase())
+            layout.addView(TextView(ctx).apply {
+                text = "TMDB 提供可选高清图片，连接失败自动使用豆瓣。This product uses the TMDB API but is not endorsed or certified by TMDB. 自定义代理仅使用可信 HTTPS 服务。"
+                setTextSize(12f)
+            })
+            val dialog = android.app.AlertDialog.Builder(ctx).setTitle("高清海报设置")
+                .setView(layout).setNegativeButton("取消", null).setPositiveButton("保存", null).create()
+            dialog.setOnShowListener {
+                dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                    if (settings.configure(enabled.isChecked, key.text.toString(), api.text.toString(), images.text.toString())) {
+                        artworkStatus.text = if (settings.enabled()) "已启用" else "关闭"
+                        nav.toast("已保存，返回首页生效")
+                        dialog.dismiss()
+                    } else key.error = "检查 API Key 和 HTTPS 地址"
+                }
+            }
+            dialog.show()
+        })
+
         col.addView(sectionLabel("自定义线路与网盘"))
         val cloudRoutes = SwitchView(ctx, nav.app.tvBox.cloudRoutesEnabled())
         col.addView(rowShell("允许网盘播放线路", trailing = cloudRoutes) {
