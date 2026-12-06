@@ -215,17 +215,20 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
 
     private fun showFeed() {
         val firstMount = homeList.parent == null
+        val hadContentFocus = container.findFocus() != null
         if (firstMount) {
             container.removeAllViews()
             container.addView(homeList, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }
         syncBlocks()
-        if (firstMount && savedInitialFocusAbsent() && container.findFocus() == null) {
+        if (firstMount && savedInitialFocusAbsent() && !hadContentFocus) {
             homeList.post {
                 if (!container.isShown || !savedInitialFocusAbsent()) return@post
                 homeList.selectedPosition = 0
-                val target = activeHeroHolder?.primaryButton ?: homeList
-                target.requestFocus()
+                // Leave the initial focus on Home, not on a changing movie's Play
+                // button. Down enters the hero and pauses the carousel.
+                if (feed?.hero?.isNotEmpty() == true) nav.focusTopBar()
+                else homeList.requestFocus()
             }
         }
     }
@@ -355,6 +358,11 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
 
         override fun onViewDetachedFromWindow(holder: RecyclerView.ViewHolder) {
             if (holder === activeHeroHolder) activeHeroHolder = null
+        }
+
+        override fun onViewRecycled(holder: RecyclerView.ViewHolder) {
+            if (holder is HeroViewHolder) holder.releaseImages()
+            super.onViewRecycled(holder)
         }
     }
 
@@ -547,12 +555,24 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
 
         // Keep the five featured images decoded in their own views. A fast carousel must
         // not cancel and restart the same slow network request on every one-second tick.
-        private fun preloadHeroImages() {
+        fun releaseImages() {
+            clearHeroImages()
+            thumbnailViews.forEach { (_, image) -> nav.app.images.clear(image) }
+            thumbnails.removeAllViews()
+            thumbnailViews.clear()
+            currentItems = emptyList()
+        }
+
+        private fun clearHeroImages() {
             heroImages.values.forEach { nav.app.images.clear(it) }
             backdropLayer.removeAllViews()
             heroImages.clear()
             readyImages.clear()
             visibleImage = null
+        }
+
+        private fun preloadHeroImages() {
+            clearHeroImages()
             val width = if (TvMotion.isConstrained(ctx)) 960 else 1280
             currentItems.take(5).forEach { item ->
                 val image = FixedSizeImageView(ctx).apply {
@@ -671,7 +691,8 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
             showHeroImage(item.id, animate)
             thumbnailViews.forEachIndexed { index, (frame, image) ->
                 frame.isSelected = index == heroIndex
-                image.alpha = if (frame.isSelected) 1f else 0.62f
+                // Independent of ImageLoader's view-alpha animation.
+                image.imageAlpha = if (frame.isSelected) 255 else 158
             }
             titleTv.text = item.title
             val s = Rules.scoreText(item)
