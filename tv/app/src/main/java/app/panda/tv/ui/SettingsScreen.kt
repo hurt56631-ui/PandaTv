@@ -111,6 +111,24 @@ class SettingsScreen(ctx: Context, nav: Navigator) : Screen(ctx, nav) {
         }
         col.addView(firstRow)
 
+        col.addView(sectionLabel("界面风格"))
+        val appearances = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            clipChildren = false
+            clipToPadding = false
+        }
+        for (style in Theme.Appearance.values()) {
+            val btn = Theme.pillButton(ctx, style.label, padH = 12, padV = 12, sp = 14f)
+            btn.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                rightMargin = Theme.dp(ctx, 8)
+            }
+            Theme.setPillSelected(btn, Theme.appearance == style)
+            btn.setOnClickListener { Theme.selectAppearance(ctx, style) }
+            appearances.addView(btn)
+        }
+        col.addView(appearances)
+
+
         skipIntroSwitch = SwitchView(ctx, s.skipIntro)
         col.addView(rowShell(Copy.SettingsCopy.SKIP_INTRO, trailing = skipIntroSwitch) {
             nav.saveUser({ StateAction.UpdateSettings(skipIntro = !it.settings.skipIntro) }) { syncValues() }
@@ -130,19 +148,6 @@ class SettingsScreen(ctx: Context, nav: Navigator) : Screen(ctx, nav) {
                 val idx = Constants.SPEEDS.indexOf(it.settings.speed)
                 StateAction.UpdateSettings(speed = Constants.SPEEDS[(idx + 1) % Constants.SPEEDS.size])
             }) { syncValues() }
-        })
-
-        col.addView(sectionLabel("外观"))
-        val appearanceValue = Theme.label(ctx, Theme.appearance.label, sp = 14f, color = Theme.PAPER_70, bold = true)
-        col.addView(rowShell("界面风格", trailing = appearanceValue) {
-            val styles = Theme.Appearance.values()
-            android.app.AlertDialog.Builder(ctx)
-                .setTitle("选择界面风格")
-                .setSingleChoiceItems(styles.map { it.label }.toTypedArray(), Theme.appearance.ordinal) { dialog, which ->
-                    dialog.dismiss()
-                    Theme.selectAppearance(ctx, styles[which])
-                }
-                .setNegativeButton("取消", null).show()
         })
 
         col.addView(sectionLabel("高清海报增强"))
