@@ -21,6 +21,7 @@ interface Navigator {
     fun openSettings()
     fun openTvBoxConfig()
     fun openCloudDrives()
+    fun openCollection(spec: app.panda.tv.data.DoubanCollection, initial: List<app.panda.tv.model.MediaItem> = emptyList()) {}
     fun openDetail(id: String)
     fun openPerson(id: String, nameHint: String? = null, photoHint: String? = null)
     fun openPlayer(id: String, episode: Int? = null, episodeKey: String? = null)
