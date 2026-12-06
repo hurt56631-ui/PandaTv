@@ -126,6 +126,19 @@ class DetailScreen(ctx: Context, nav: Navigator, private val id: String, saved: 
                             it.imageAlpha = if (merged.backdrop.isNullOrBlank()) 135 else 255
                             nav.app.images.load(it, merged.backdrop ?: merged.poster, 1280, 720, priority = true)
                         }
+                        val enhanced = nav.app.artwork.backdrop(merged)
+                        if (!destroyed && enhanced != null) {
+                            backdropView?.let { target ->
+                                val preview = FixedSizeImageView(ctx)
+                                nav.app.images.load(preview, enhanced, 1920, 1080, priority = true) { ok ->
+                                    if (ok && !destroyed && backdropView === target && detailItem?.id == merged.id) {
+                                        nav.app.images.cancelPending(target)
+                                        target.imageAlpha = 255
+                                        target.setImageDrawable(preview.drawable)
+                                    }
+                                }
+                            }
+                        }
                         // Keep any currently focused cast control alive until focus leaves it.
                         while (peopleHolder?.hasFocus() == true) delay(100L)
                         if (!destroyed) peopleHolder?.apply {
