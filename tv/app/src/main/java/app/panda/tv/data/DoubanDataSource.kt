@@ -29,6 +29,9 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
+import app.panda.tv.net.PublicNetwork
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.net.URLEncoder
 import java.util.UUID
@@ -73,6 +76,11 @@ class DoubanDataSource(
     private val channelCache = LinkedHashMap<String, CachedChannel>()
 
     private data class CachedHome(val at: Long, val lists: Map<String, List<MediaItem>>)
+    private val collectionMutex = Mutex()
+    private var collectionState: CollectionSnapshot? = null
+    private var collectionLoaded = false
+    private var collectionRetryAt = 0L
+    private data class CollectionSnapshot(val day: String, val rows: List<DailyCollection>)
     private data class CachedChannel(val at: Long, val items: List<MediaItem>)
 
     private data class Cursor(
@@ -466,6 +474,152 @@ class DoubanDataSource(
             { Normalize.requiredArray(it, "subject_collection_items") },
         )
         return keep(values.mapNotNull { Normalize.normalize(it) })
+    }
+
+    /** Optional shelves have a separate cache and never delay normal Home loading. */
+    suspend fun dailyCollections(onCached: ((List<DailyCollection>) -> Unit)? = null): List<DailyCollection> =
+        withContext(Dispatchers.IO) {
+            collectionMutex.withLock {
+                if (!collectionLoaded) {
+                    collectionState = readCollectionSnapshot()
+                    collectionLoaded = true
+                }
+                val now = System.currentTimeMillis()
+                val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).format(java.util.Date(now))
+                val old = collectionState
+                if (old != null && old.day == day && old.rows.size >= 3) return@withLock old.rows
+                if (old != null) onCached?.invoke(old.rows)
+                if (now < collectionRetryAt) return@withLock old?.rows.orEmpty()
+                // Do not hammer the upstream when the device is offline or a list is unavailable.
+                collectionRetryAt = now + 30 * 60_000L
+                val popular = try {
+                    val (html, finalUrl) = PublicNetwork.getText("https://movie.douban.com/",
+                        headers = mapOf("User-Agent" to PublicNetwork.USER_AGENT, "Accept" to "text/html"),
+                        connectTimeoutMs = 2500, readTimeoutMs = 3500, limitBytes = 1024 * 1024,
+                        onConnection = { conn ->
+                            require(conn.url.protocol == "https" && conn.url.host == "movie.douban.com")
+                        })
+                    if (java.net.URI(finalUrl).host == "movie.douban.com") DoubanCollections.parsePopular(html)
+                    else emptyList()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) { emptyList() }
+                val random = kotlin.random.Random(day.hashCode())
+                val choices = (popular.shuffled(random) + DoubanCollections.presets.shuffled(random))
+                    .distinctBy { it.key }.take(6)
+                val rows = ArrayList<DailyCollection>()
+                for (spec in choices) {
+                    if (rows.size == 3) break
+                    currentCoroutineContext().ensureActive()
+                    try {
+                        val page = collectionPage(spec, 0)
+                        if (page.items.size >= 3) rows.add(DailyCollection(spec, page.items))
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (e: Exception) { diagnostic("collection:"+spec.key, e) }
+                }
+                if (rows.isEmpty()) return@withLock old?.rows.orEmpty()
+                // Retain usable stale lists if a partial refresh cannot fill all three slots.
+                val complete = (rows + old?.rows.orEmpty()).distinctBy { it.spec.key }.take(3)
+                val snapshot = CollectionSnapshot(if (rows.size == 3) day else "", complete)
+                collectionState = snapshot
+                saveCollectionSnapshot(snapshot)
+                complete
+            }
+        }
+
+    data class CollectionPage(val items: List<MediaItem>, val nextOffset: Int?)
+
+    suspend fun collectionPage(spec: DoubanCollection, offset: Int): CollectionPage {
+        require(DoubanCollections.valid(spec.id, spec.userList) && offset in 0..10000)
+        val size = 12
+        val params = linkedMapOf("start" to offset.toString(), "count" to size.toString(),
+            "items_only" to "1", "for_mobile" to "1")
+        if (spec.id == "EC7I7ZDRA" && !spec.userList) params["type"] = "rank"
+        val path = if (spec.userList) "doulist/${spec.id}/items" else "subject_collection/${spec.id}/items"
+        val field = if (spec.userList) "items" else "subject_collection_items"
+        val response = http.json(endpoint(path, params), DETAIL_TTL, {
+            Normalize.requiredArray(it, field)
+            Json.row(it)
+        })
+        val raw = Normalize.requiredArray(response, field)
+        val order = ArrayList<String>()
+        val normalized = ArrayList<Normalized>()
+        for (value in raw) {
+            val row = Json.row(value)
+            val target = Json.row(row["target"])
+            // A user doulist can contain non-film entries (books, reviews, etc.).
+            val kind = Json.text(target["type"]) ?: Json.text(row["target_type"]) ?: Json.text(row["type"])
+            if (spec.userList && kind != "movie" && kind != "tv") continue
+            val fallback = if (kind == "tv") "tv" else "movie"
+            val norm = Normalize.normalize(if (target.isNotEmpty()) target else row, fallback)
+            if (norm != null) {
+                normalized.add(norm)
+                order.add(norm.item.id)
+            } else if (spec.userList && target.isEmpty()) {
+                val id = row["target_id"]?.toString()?.takeIf { Regex("[0-9]{1,16}").matches(it) } ?: continue
+                order.add("db-$id")
+            }
+        }
+        keep(normalized)
+        val ids = order.distinct()
+        // Hydrate only sparse movie/TV targets via the existing bounded metadata loader.
+        val known = ids.mapNotNull { store.get(it)?.item }.associateBy { it.id }.toMutableMap()
+        val missing = ids.filter { it !in known }
+        if (missing.isNotEmpty()) {
+            try { byIds(missing).forEach { known[it.id] = it } }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) {}
+        }
+        val items = ids.mapNotNull { known[it] }
+        val total = Json.positiveInt(response["total"])
+        val next = (offset + raw.size).takeIf { raw.isNotEmpty() && it <= 10000 &&
+            (if (total != null) it < total else raw.size >= size) }
+        return CollectionPage(items, next)
+    }
+
+    private fun readCollectionSnapshot(): CollectionSnapshot? {
+        val dir = cacheDir ?: return null
+        return try {
+            val file = File(dir, "daily-collections-v1.json")
+            if (!file.isFile || file.length() > 256 * 1024) return null
+            val raw = Json.parseObject(file.readText(Charsets.UTF_8))
+            store.ensureLoaded()
+            val rows = Json.list(raw["rows"]).take(3).mapNotNull { v ->
+                val row = Json.row(v)
+                val id = Json.text(row["id"]) ?: return@mapNotNull null
+                val title = Json.text(row["title"]) ?: return@mapNotNull null
+                val user = row["user"] == true
+                if (!DoubanCollections.valid(id, user)) return@mapNotNull null
+                val items = Json.list(row["items"]).take(12).mapNotNull { value ->
+                    (value as? String)?.let { store.get(it)?.item }
+                }
+                if (items.isEmpty()) null else DailyCollection(DoubanCollection(id, title, user), items)
+            }
+            if (rows.isEmpty()) null else CollectionSnapshot(Json.text(raw["day"]).orEmpty(), rows)
+        } catch (_: Exception) { null }
+    }
+
+    private suspend fun saveCollectionSnapshot(snapshot: CollectionSnapshot) {
+        val dir = cacheDir ?: return
+        try {
+            store.flush()
+            dir.mkdirs()
+            val file = File(dir, "daily-collections-v1.json")
+            val tmp = File(dir, "daily-collections-v1.tmp")
+            tmp.writeText(Json.stringify(mapOf("day" to snapshot.day, "rows" to snapshot.rows.map {
+                mapOf("id" to it.spec.id, "title" to it.spec.title, "user" to it.spec.userList,
+                    "items" to it.items.map { item -> item.id })
+            })), Charsets.UTF_8)
+            if (!tmp.renameTo(file)) { file.writeText(tmp.readText(Charsets.UTF_8), Charsets.UTF_8); tmp.delete() }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) {}
+    }
+
+    /** Focus preview uses only landscape photos, not stretched portrait posters. */
+    suspend fun landscapeBackdrop(item: MediaItem): String? {
+        if (!item.backdrop.isNullOrBlank()) return item.backdrop
+        return enrichHeroBackdrops(listOf(item), 1, if (item.type == MediaType.MOVIE) "movie" else "tv").firstOrNull()?.backdrop
     }
 
     private fun ensureChannelsLoaded() {
