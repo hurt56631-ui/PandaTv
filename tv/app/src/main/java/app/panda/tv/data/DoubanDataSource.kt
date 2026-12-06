@@ -318,7 +318,7 @@ class DoubanDataSource(
             "tv" to { channel(MediaType.TV, ChannelQuery(sort = "hot")).items.take(14) },
             "movies" to { chartItems("movie_latest", 20).take(14) },
             "tvRank" to { chartItems("tv_hot").take(5) },
-            "movieRank" to { chartItems("movie_real_time_hotest").take(5) },
+            "movieRank" to { chartItems("movie_real_time_hotest", 14).take(14) },
             "animeRank" to { chartItems("tv_animation").take(5) },
             "variety" to { channel(MediaType.VARIETY, ChannelQuery(sort = "hot")).items.take(14) },
             "anime" to { channel(MediaType.ANIME, ChannelQuery(sort = "hot")).items.take(14) },
@@ -351,9 +351,9 @@ class DoubanDataSource(
             val (name, result) = replies.receive()
             val rows = result.getOrElse { error -> errors[name] = error; emptyList() }
             lists[name] = rows
-            if (rows.isNotEmpty() && name in setOf("tv", "movies")) {
+            if (rows.isNotEmpty() && name == "movieRank") {
                 heroBackdropJobs[name] = async(Dispatchers.IO) {
-                    enrichHeroBackdrops(rows, if (name == "tv") 3 else 2, if (name == "tv") "tv" else "movie")
+                    enrichHeroBackdrops(rows, 5, "movie")
                 }
             }
             // Publish on the caller's context in receive order. The final return contains all replies.
@@ -376,23 +376,25 @@ class DoubanDataSource(
     private fun buildFeed(lists: Map<String, List<MediaItem>>, heroMovies: List<MediaItem>): HomeFeed {
         val tv = lists["tv"] ?: emptyList()
         val movies = lists["movies"] ?: emptyList()
-        val hero = (tv.take(3) + heroMovies.take(2) + lists["tvRank"].orEmpty() + lists["movieRank"].orEmpty() + tv + movies)
+        val hero = lists["movieRank"].orEmpty()
             .filter { it.poster != null || it.backdrop != null }.distinctBy { it.id }.take(5)
         val boards = listOf(
             RankBoard(Copy.Data.RANK_TV, MediaType.TV, lists["tvRank"] ?: emptyList()),
-            RankBoard(Copy.Data.RANK_MOVIE, MediaType.MOVIE, lists["movieRank"] ?: emptyList()),
+            RankBoard(Copy.Data.RANK_MOVIE, MediaType.MOVIE, lists["movieRank"].orEmpty().take(5)),
             RankBoard(Copy.Data.RANK_ANIME, MediaType.ANIME, lists["animeRank"] ?: emptyList()),
         ).filter { it.items.isNotEmpty() }
 
         val shelves = ArrayList<Shelf>()
         shelves.add(Shelf.ContinueShelf())
-        if (tv.isNotEmpty()) shelves.add(Shelf.RowShelf("hot-tv", "poster", Copy.Data.HOME_HOT_TV, MediaType.TV, tv))
+        val hotMovies = lists["movieRank"].orEmpty()
+        if (hotMovies.isNotEmpty()) shelves.add(Shelf.RowShelf("hot-movies", "wide", "热门电影", MediaType.MOVIE, hotMovies))
+        if (tv.isNotEmpty()) shelves.add(Shelf.RowShelf("hot-tv", "wide", Copy.Data.HOME_HOT_TV, MediaType.TV, tv))
         if (boards.isNotEmpty()) shelves.add(Shelf.RankShelf("rank", boards))
-        if (movies.isNotEmpty()) shelves.add(Shelf.RowShelf("new-movie", "poster", Copy.Data.HOME_NEW_MOVIE, MediaType.MOVIE, movies))
+        if (movies.isNotEmpty()) shelves.add(Shelf.RowShelf("new-movie", "wide", Copy.Data.HOME_NEW_MOVIE, MediaType.MOVIE, movies))
         val variety = lists["variety"] ?: emptyList()
         if (variety.isNotEmpty()) shelves.add(Shelf.RowShelf("variety", "wide", Copy.Nav.VARIETY, MediaType.VARIETY, variety))
         val anime = lists["anime"] ?: emptyList()
-        if (anime.isNotEmpty()) shelves.add(Shelf.RowShelf("anime", "poster", Copy.Nav.ANIME, MediaType.ANIME, anime))
+        if (anime.isNotEmpty()) shelves.add(Shelf.RowShelf("anime", "wide", Copy.Nav.ANIME, MediaType.ANIME, anime))
         val doc = lists["doc"] ?: emptyList()
         if (doc.isNotEmpty()) shelves.add(Shelf.RowShelf("doc", "wide", Copy.Nav.DOC, MediaType.DOC, doc))
         return HomeFeed(hero, shelves)
