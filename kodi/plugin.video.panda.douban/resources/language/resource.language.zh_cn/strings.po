@@ -1,0 +1,16 @@
+msgid ""
+msgstr ""
+"Language: zh_CN\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgctxt "#32000"
+msgid "Artwork"
+msgstr "高清影视图片"
+
+msgctxt "#32001"
+msgid "TMDB API key (optional)"
+msgstr "TMDB API Key（可选）"
+
+msgctxt "#32002"
+msgid "Use your own TMDB API key for landscape artwork and clearlogos. This product uses the TMDB API but is not endorsed or certified by TMDB."
+msgstr "使用自己的 TMDB API Key 获取高清横版剧照和透明标题。此产品使用 TMDB API，但未经 TMDB 认可或认证。"
