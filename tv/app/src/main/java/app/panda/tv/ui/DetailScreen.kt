@@ -123,8 +123,8 @@ class DetailScreen(ctx: Context, nav: Navigator, private val id: String, saved: 
                             visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
                         }
                         backdropView?.let {
-                            it.imageAlpha = if (merged.backdrop.isNullOrBlank()) 95 else 200
-                            nav.app.images.load(it, merged.backdrop ?: merged.poster, 1280, 720)
+                            it.imageAlpha = if (merged.backdrop.isNullOrBlank()) 135 else 255
+                            nav.app.images.load(it, merged.backdrop ?: merged.poster, 1280, 720, priority = true)
                         }
                         // Keep any currently focused cast control alive until focus leaves it.
                         while (peopleHolder?.hasFocus() == true) delay(100L)
@@ -266,15 +266,15 @@ class DetailScreen(ctx: Context, nav: Navigator, private val id: String, saved: 
         }
         val bg = FixedSizeImageView(ctx).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
-            imageAlpha = if (item.backdrop.isNullOrBlank()) 95 else 200
+            imageAlpha = if (item.backdrop.isNullOrBlank()) 135 else 255
         }
         backdropView = bg
-        nav.app.images.load(bg, item.backdrop ?: item.poster, 1280, 720)
+        nav.app.images.load(bg, item.backdrop ?: item.poster, 1280, 720, priority = true)
         backdropFrame.addView(bg, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         val scrim = View(ctx).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Theme.surfaceTint(45), Theme.surfaceTint(145), Theme.INK_950),
+                intArrayOf(Theme.surfaceTint(22), Theme.surfaceTint(48), Theme.surfaceTint(120), Theme.INK_950),
             )
         }
         backdropFrame.addView(scrim, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -282,7 +282,7 @@ class DetailScreen(ctx: Context, nav: Navigator, private val id: String, saved: 
         // while allowing the original horizontal artwork to remain visible.
         backdropFrame.addView(View(ctx).apply {
             background = GradientDrawable(GradientDrawable.Orientation.RIGHT_LEFT,
-                intArrayOf(Theme.surfaceTint(222), Theme.surfaceTint(180), Theme.surfaceTint(20)))
+                intArrayOf(Theme.surfaceTint(if (Theme.isLight) 150 else 190), Theme.surfaceTint(92), Theme.surfaceTint(22), Theme.surfaceTint(0)))
         }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         topBox.addView(backdropFrame, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Theme.dp(ctx, 376)))
 
