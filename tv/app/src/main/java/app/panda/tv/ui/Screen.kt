@@ -30,6 +30,7 @@ interface Navigator {
     fun toast(text: String)
     fun confirm(title: String, confirmText: String, destructive: Boolean = false, onConfirm: () -> Unit)
     fun focusTopBar()
+    fun setHomeHeroVisible(visible: Boolean) {}
     fun saveUser(action: (UserState) -> StateAction, onSaved: (UserState) -> Unit = {})
     fun saveUser(action: StateAction, onSaved: (UserState) -> Unit = {}) = saveUser({ action }, onSaved)
 }
