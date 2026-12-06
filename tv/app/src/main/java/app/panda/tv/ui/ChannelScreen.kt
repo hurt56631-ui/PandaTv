@@ -163,6 +163,8 @@ class ChannelScreen(ctx: Context, nav: Navigator, val type: MediaType, restoredP
         scope.cancel()
     }
 
+    override fun allowsRailNavigation(): Boolean = filterPanel?.visibility != View.VISIBLE
+
     fun focusFilter(): Boolean = filterBtn.requestFocus()
 
     private fun openFilter() {
