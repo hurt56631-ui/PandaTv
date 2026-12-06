@@ -16,6 +16,8 @@ import java.security.MessageDigest
 interface CustomRouteResolver {
     fun hasActiveRoute(): Boolean
     fun configuredCloudProviders(): Set<CloudDriveProvider> = emptySet()
+    fun cloudRoutesEnabled(): Boolean = true
+    fun magnetRoutesEnabled(): Boolean = true
     suspend fun loadActiveConfig(): TvBoxConfig?
     fun search(site: TvBoxSite, keyword: String, quick: Boolean = true): List<TvBoxVod>
     fun detail(site: TvBoxSite, vodId: String): TvBoxVod?
@@ -127,6 +129,22 @@ class TvBoxManager(
     override fun hasActiveRoute(): Boolean = routeStore.get().activeRoute() != null
 
     override fun configuredCloudProviders(): Set<CloudDriveProvider> = cloudStore.all().keys
+
+    private val routePreferences = appContext.getSharedPreferences("tvbox-route-policy", Context.MODE_PRIVATE)
+
+    // Optional classes are off by default; the user's original imported JSON is never rewritten.
+    override fun cloudRoutesEnabled(): Boolean = routePreferences.getBoolean("cloud", false)
+    override fun magnetRoutesEnabled(): Boolean = routePreferences.getBoolean("magnet", false)
+
+    fun setCloudRoutesEnabled(enabled: Boolean) {
+        routePreferences.edit().putBoolean("cloud", enabled).apply()
+        onActiveRouteChanged?.invoke()
+    }
+
+    fun setMagnetRoutesEnabled(enabled: Boolean) {
+        routePreferences.edit().putBoolean("magnet", enabled).apply()
+        onActiveRouteChanged?.invoke()
+    }
 
     override suspend fun loadActiveConfig(): TvBoxConfig? = loadActiveConfig(forceReload = false)
 

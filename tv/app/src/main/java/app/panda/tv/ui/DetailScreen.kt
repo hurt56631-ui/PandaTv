@@ -31,6 +31,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 
 class DetailScreen(ctx: Context, nav: Navigator, private val id: String, saved: android.os.Bundle? = null) : Screen(ctx, nav) {
     private var synopsisExpanded = saved?.getBoolean("expanded") ?: false
@@ -74,6 +76,10 @@ class DetailScreen(ctx: Context, nav: Navigator, private val id: String, saved: 
     private var peopleHolder: LinearLayout? = null
     private var castTv: TextView? = null
     private var backdropView: ImageView? = null
+    private var galleryJob: Job? = null
+    private var galleryStaging: FixedSizeImageView? = null
+    private var shown = false
+    private var shownArtwork: String? = null
 
     override val view: View get() = container
 
@@ -82,7 +88,9 @@ class DetailScreen(ctx: Context, nav: Navigator, private val id: String, saved: 
     }
 
     override fun onShown() {
+        shown = true
         detailItem?.let { item ->
+            startGallery(item)
             refreshStateViews(item)
             if (loadedRouteVersion != nav.app.playback.routeVersion) {
                 availability = null
@@ -91,14 +99,26 @@ class DetailScreen(ctx: Context, nav: Navigator, private val id: String, saved: 
         }
     }
 
+    override fun onHidden() {
+        shown = false
+        stopGallery()
+    }
+
     override fun onDestroy() {
         destroyed = true
+        shown = false
+        stopGallery()
+        backdropView?.let { nav.app.images.clear(it) }
         loadJob?.cancel()
         availabilityJob?.cancel()
         scope.cancel()
     }
 
     private fun load() {
+        stopGallery()
+        backdropView?.let { nav.app.images.clear(it) }
+        backdropView = null
+        shownArtwork = null
         loadJob?.cancel()
         availabilityJob?.cancel()
         container.removeAllViews()
@@ -122,7 +142,7 @@ class DetailScreen(ctx: Context, nav: Navigator, private val id: String, saved: 
                             text = merged.cast?.takeIf { it.isNotEmpty() }?.let { "${Copy.Detail.STARRING}：${it.joinToString(" / ") { person -> person.name }}" }.orEmpty()
                             visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
                         }
-                        backdropView?.let { nav.app.images.load(it, merged.backdrop ?: merged.poster, 1280, 720) }
+                        if (shown && galleryJob?.isActive != true) startGallery(merged)
                         // Keep any currently focused cast control alive until focus leaves it.
                         while (peopleHolder?.hasFocus() == true) delay(100L)
                         if (!destroyed) peopleHolder?.apply {
@@ -147,15 +167,78 @@ class DetailScreen(ctx: Context, nav: Navigator, private val id: String, saved: 
                 if (!destroyed) {
                     container.removeAllViews()
                     val box = Theme.emptyOrErrorBox(ctx, Copy.errorText(t), Copy.Action.RETRY, focusRetry = true) { load() }
-                    box.addView(Theme.pillButton(ctx, Copy.Action.BACK, icon = TvIcon.BACK).apply {
-                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                            gravity = Gravity.CENTER_HORIZONTAL
-                            topMargin = Theme.dp(ctx, 12)
-                        }
-                        setOnClickListener { nav.back() }
-                    })
                     container.addView(box)
                 }
+            }
+        }
+    }
+
+    private fun stopGallery() {
+        galleryJob?.cancel()
+        galleryJob = null
+        galleryStaging?.let { nav.app.images.clear(it) }
+        galleryStaging = null
+    }
+
+    /** Only one drawable is visible; preload the next frame offscreen and swap atomically. */
+    private fun startGallery(item: MediaItem) {
+        val target = backdropView ?: return
+        if (!shown || destroyed || galleryJob?.isActive == true) return
+        val staging = FixedSizeImageView(ctx)
+        galleryStaging = staging
+        galleryJob = scope.launch {
+            val width = if (TvMotion.isConstrained(ctx)) 1280 else 1920
+            suspend fun display(url: String): Boolean {
+                if (url == shownArtwork && target.drawable != null) return true
+                nav.app.images.clear(staging)
+                val ok = kotlinx.coroutines.withTimeoutOrNull(12_000L) {
+                    suspendCancellableCoroutine<Boolean> { c ->
+                        nav.app.images.load(staging, url, width, width * 9 / 16, priority = true) { loaded ->
+                            if (c.isActive) c.resume(loaded)
+                        }
+                    }
+                } == true
+                ensureActive()
+                if (!ok || !shown || destroyed || backdropView !== target) return false
+                val art = staging.drawable ?: return false
+                val w = art.intrinsicWidth
+                val h = art.intrinsicHeight
+                if (w < 1100 || h < 600 || w.toFloat() / h !in 1.5f..2.4f) return false
+                target.animate().cancel()
+                target.alpha = 1f
+                target.imageAlpha = 255
+                target.setImageDrawable(art)
+                shownArtwork = url
+                return true
+            }
+            try {
+                if (target.drawable == null) item.backdrop?.let { display(it) }
+                val douban = nav.app.douban.landscapeGallery(item)
+                val initial = (douban + listOfNotNull(item.backdrop)).distinct()
+                if (target.drawable == null) for (url in initial) if (display(url)) break
+                val tmdb = nav.app.artwork.backdrops(detailItem ?: item)
+                val urls = (tmdb + initial).distinct().take(5)
+                if (urls.isEmpty()) return@launch
+                val failed = HashSet<String>()
+                var index = urls.indexOf(shownArtwork).coerceAtLeast(-1)
+                while (shown && !destroyed && backdropView === target) {
+                    if (target.drawable != null) delay(2_000L)
+                    if (urls.size - failed.size <= 1 && shownArtwork in urls && target.drawable != null) break
+                    var success = false
+                    for (step in 1..urls.size) {
+                        val next = (index + step) % urls.size
+                        val url = urls[next]
+                        if (url in failed || url == shownArtwork) continue
+                        if (display(url)) { index = next; success = true; break }
+                        failed.add(url)
+                    }
+                    if (!success) break
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { /* Keep the last valid frame. */ }
+            finally {
+                nav.app.images.clear(staging)
+                if (galleryStaging === staging) galleryStaging = null
             }
         }
     }
@@ -263,64 +346,46 @@ class DetailScreen(ctx: Context, nav: Navigator, private val id: String, saved: 
         }
         val bg = FixedSizeImageView(ctx).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
-            imageAlpha = 95
+            imageAlpha = 255
         }
         backdropView = bg
-        nav.app.images.load(bg, item.backdrop ?: item.poster, 1280, 720)
+        shownArtwork = null
         backdropFrame.addView(bg, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         val scrim = View(ctx).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(0x590E0D0B, 0xD40E0D0B.toInt(), Theme.INK_950),
+                intArrayOf(Theme.surfaceTint(0), Theme.surfaceTint(8), Theme.surfaceTint(38), Theme.INK_950),
             )
         }
         backdropFrame.addView(scrim, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        // Keep the right half of the frame clear for the original artwork.
+        backdropFrame.addView(View(ctx).apply {
+            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Theme.surfaceTint(116), Theme.surfaceTint(48), Theme.surfaceTint(0), Theme.surfaceTint(0)))
+        }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         topBox.addView(backdropFrame, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Theme.dp(ctx, 376)))
 
         val heroContent = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             clipChildren = false
             clipToPadding = false
-            setPadding(m.pageH, m.safeV + Theme.dp(ctx, 3), m.pageH, Theme.dp(ctx, 16))
+            setPadding(m.pageH, m.safeV + Theme.dp(ctx, 28), m.pageH, Theme.dp(ctx, 24))
+            minimumHeight = (m.screenH * 0.84f).toInt()
+            gravity = Gravity.BOTTOM
         }
-        val backRow = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            clipChildren = false
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = Theme.dp(ctx, 16)
-            }
-        }
-        val backBtn = Theme.pillButton(ctx, Copy.Action.BACK, icon = TvIcon.BACK, padH = 15, padV = 7, sp = 13.5f).apply {
-            setOnClickListener { nav.back() }
-        }
-        backRow.addView(backBtn)
-        heroContent.addView(backRow)
-
         val split = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             clipChildren = false
         }
-        val posterBox = FrameLayout(ctx).apply {
-            val w = Theme.dp(ctx, 174)
-            val h = Theme.dp(ctx, 261)
-            layoutParams = LinearLayout.LayoutParams(w, h).apply { rightMargin = Theme.dp(ctx, 28) }
-            background = Theme.box(Theme.INK_900, Theme.LINE, radiusDp = 14, ctx = ctx)
-            clipToOutline = true
-        }
-        val posterIv = FixedSizeImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
-        nav.app.images.load(posterIv, item.poster, 420, 630)
-        posterBox.addView(posterIv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        split.addView(posterBox)
-
         val infoCol = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             clipChildren = false
             clipToPadding = false
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            layoutParams = LinearLayout.LayoutParams((m.innerW * 0.56f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
         }
-        infoCol.addView(Theme.label(ctx, item.title, sp = 28f, color = Theme.PAPER_100, bold = true, maxLines = 2))
+        infoCol.addView(Theme.artworkLabel(ctx, item.title, sp = 31f, bold = true, maxLines = 2))
         item.originalTitle?.takeIf { it != item.title }?.let { orig ->
-            infoCol.addView(Theme.label(ctx, orig, sp = 14f, color = Theme.PAPER_52, maxLines = 1).apply {
+            infoCol.addView(Theme.artworkLabel(ctx, orig, sp = 14f, maxLines = 1).apply {
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     topMargin = Theme.dp(ctx, 4)
                 }
@@ -343,20 +408,20 @@ class DetailScreen(ctx: Context, nav: Navigator, private val id: String, saved: 
                 }
             })
         }
-        val mTv = Theme.label(ctx, Rules.metaParts(item, region = true, genres = 3).joinToString(" · "), sp = 14f, color = Theme.PAPER_70, maxLines = 2)
+        val mTv = Theme.artworkLabel(ctx, Rules.metaParts(item, region = true, genres = 3).joinToString(" · "), sp = 14f, maxLines = 2)
         metaTv = mTv
         scoreRow.addView(mTv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         infoCol.addView(scoreRow)
 
         item.directors?.takeIf { it.isNotEmpty() }?.let { dirs ->
-            infoCol.addView(Theme.label(ctx, "${Copy.Detail.DIRECTOR}：${dirs.joinToString(" / ")}", sp = 13.5f, color = Theme.PAPER_70, maxLines = 1).apply {
+            infoCol.addView(Theme.artworkLabel(ctx, "${Copy.Detail.DIRECTOR}：${dirs.joinToString(" / ")}", sp = 13.5f, maxLines = 1).apply {
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     topMargin = Theme.dp(ctx, 12)
                 }
             })
         }
         val c = item.cast.orEmpty()
-        infoCol.addView(Theme.label(ctx, if (c.isEmpty()) "" else "${Copy.Detail.STARRING}：${c.joinToString(" / ") { it.name }}", sp = 13.5f, color = Theme.PAPER_70, maxLines = 1).apply {
+        infoCol.addView(Theme.artworkLabel(ctx, if (c.isEmpty()) "" else "${Copy.Detail.STARRING}：${c.joinToString(" / ") { it.name }}", sp = 13.5f, maxLines = 1).apply {
                 castTv = this
                 visibility = if (c.isEmpty()) View.GONE else View.VISIBLE
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -364,7 +429,7 @@ class DetailScreen(ctx: Context, nav: Navigator, private val id: String, saved: 
                 }
             })
         item.synopsis?.let { syn ->
-            val synTv = Theme.label(ctx, syn, sp = 13.5f, color = Theme.PAPER_70, maxLines = if (synopsisExpanded) 30 else 3).apply {
+            val synTv = Theme.artworkLabel(ctx, syn, sp = 13.5f, maxLines = if (synopsisExpanded) 30 else 3).apply {
                 setLineSpacing(Theme.dp(ctx, 4).toFloat(), 1f)
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     topMargin = Theme.dp(ctx, 12)
@@ -394,7 +459,7 @@ class DetailScreen(ctx: Context, nav: Navigator, private val id: String, saved: 
                 topMargin = Theme.dp(ctx, 20)
             }
         }
-        val pBtn = Theme.pillButton(ctx, Copy.Action.PLAY, primary = true, icon = TvIcon.PLAY, padH = 22, padV = 10, sp = 14.5f).apply {
+        val pBtn = Theme.cinemaPlayButton(ctx, Copy.Action.PLAY).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 rightMargin = Theme.dp(ctx, 14)
             }
@@ -458,6 +523,7 @@ class DetailScreen(ctx: Context, nav: Navigator, private val id: String, saved: 
         scroll.addView(page)
         container.addView(scroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         refreshStateViews(item)
+        if (shown) startGallery(item)
         pBtn.post {
             if (pBtn.isShown && pendingFocus == null) {
                 pBtn.requestFocus()
@@ -471,8 +537,7 @@ class DetailScreen(ctx: Context, nav: Navigator, private val id: String, saved: 
         val h = st.history.firstOrNull { it.id == item.id }
         val isFav = item.id in st.favorites
         playBtn?.let { btn ->
-            val tv = btn.getChildAt(1) as? TextView ?: btn.getChildAt(0) as? TextView
-            tv?.text = Rules.playLabel(item, h)
+            btn.contentDescription = Rules.playLabel(item, h)
         }
         favBtn?.let { btn ->
             val tv = btn.getChildAt(1) as? TextView ?: btn.getChildAt(0) as? TextView

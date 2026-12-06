@@ -434,9 +434,43 @@ object PlaybackMatchers {
         }
     }
 
+    fun isMagnetRoute(text: String): Boolean {
+        val s = text.lowercase(Locale.US)
+        return s.contains("磁力") || s.contains("magnet:") || s.contains("btih:") ||
+            s.startsWith("magnet") || s.startsWith("ed2k:") || s.endsWith(".torrent") ||
+            Regex("(^|[^a-z0-9])(torrent|bt)([^a-z0-9]|$)").containsMatchIn(s)
+    }
+
+    fun isCloudRoute(text: String): Boolean {
+        val s = text.lowercase(Locale.US)
+        return classifyCloudDrive(text) != null || s.contains("网盘") || s.contains("云盘") ||
+            s.contains("pan.baidu.com") || s.contains("pan.quark.cn") || s.contains("drive.uc.cn") ||
+            s.contains("alipan.com") || s.contains("aliyundrive.com") || s.contains("cloud.189.cn") ||
+            s.contains("pan.xunlei.com") || s.contains("123pan.com") || s.contains("123684.com")
+    }
+
+    // URLs are not labels. A random numeric video ID or query parameter can contain
+    // "115" / "bt" without referring to a cloud or P2P service.
+    fun isCloudUrl(raw: String): Boolean {
+        val host = runCatching { URI(raw.trim()).host?.lowercase(Locale.US) }.getOrNull() ?: return false
+        return listOf(
+            "pan.baidu.com", "pan.quark.cn", "drive.uc.cn", "alipan.com", "aliyundrive.com",
+            "cloud.189.cn", "pan.xunlei.com", "123pan.com", "123684.com", "123865.com",
+            "115.com", "115cdn.com", "mypikpak.com", "caiyun.139.com"
+        ).any { host == it || host.endsWith(".$it") }
+    }
+
+    fun isMagnetUrl(raw: String): Boolean {
+        val value = raw.trim().lowercase(Locale.US)
+        if (value.startsWith("magnet:") || value.startsWith("ed2k:") || value.startsWith("btih:")) return true
+        return runCatching { URI(value).path?.endsWith(".torrent") == true }.getOrDefault(false)
+    }
+
     fun tvBoxPlayLineScore(flag: String, loggedIn: Set<CloudDriveProvider>): Int {
-        val drive = classifyCloudDrive(flag) ?: return 2 // Direct-play / non-cloud line
-        return if (drive in loggedIn) 3 else 0
+        if (isMagnetRoute(flag)) return 1
+        if (!isCloudRoute(flag)) return 4
+        val drive = classifyCloudDrive(flag)
+        return if (drive != null && drive in loggedIn) 3 else 0
     }
 
     fun parseTvBoxLines(
@@ -678,6 +712,7 @@ class PlaybackService(
     private val inflight = HashMap<String, CatalogueLookup>()
     private val resolved = LinkedHashMap<String, CachedPlayback>(32, 0.75f, true)
     private val failures = HashMap<String, FailureState>()
+    private val tvBoxLatencyMs = HashMap<String, Double>()
     private val selected = LinkedHashMap<String, String>(64, 0.75f, true)
     private val preferred = LinkedHashMap<String, String>(64, 0.75f, true)
     private val preferenceRevisions = LinkedHashMap<String, Long>(64, 0.75f, true)
@@ -704,6 +739,7 @@ class PlaybackService(
             inflight.clear()
             resolved.clear()
             failures.clear()
+            tvBoxLatencyMs.clear()
             selected.clear()
             preferred.clear()
             preferenceRevisions.clear()
@@ -972,8 +1008,14 @@ class PlaybackService(
                 previous = attempt.source.key == previous,
                 winner = attempt.source.key == winner,
             )
+            // On custom routes keep direct lines ahead of optional cloud/P2P lines.
+            // Existing explicitly selected-source and retry behaviour is preserved.
+            val tier = if (a.source.key.startsWith("tvbox:") && b.source.key.startsWith("tvbox:")) {
+                PlaybackMatchers.tvBoxPlayLineScore(b.line.name, emptySet()).compareTo(
+                    PlaybackMatchers.tvBoxPlayLineScore(a.line.name, emptySet()))
+            } else 0
             val order = DeliverySpeed.compareSourceOrder(score(a), score(b), retry)
-            if (order != 0) order else HealthRules.compareRank(ranks.getValue(a), ranks.getValue(b))
+            if (tier != 0) tier else if (order != 0) order else HealthRules.compareRank(ranks.getValue(a), ranks.getValue(b))
         })
         val alternatives = if (retry && previous != null && from == null) sorted.filter { it.source.key != previous } else emptyList()
         val ordered = alternatives.ifEmpty { sorted }
@@ -1310,10 +1352,18 @@ class PlaybackService(
                 val cfg = customRoutes.loadActiveConfig() ?: throw IllegalStateException(Copy.Extra.SOURCE_UNAVAILABLE)
                 val site = cfg.sites.firstOrNull { it.key == episode.tvBoxSiteKey }
                     ?: throw IllegalStateException(Copy.Extra.SOURCE_UNAVAILABLE)
+                if ((!customRoutes.cloudRoutesEnabled() && isCloudDriveTvBoxSite(site)) ||
+                    (!customRoutes.magnetRoutesEnabled() && isMagnetTvBoxSite(site)) ||
+                    !allowsTvBoxEpisode(episode.tvBoxPlayFlag.orEmpty(), episode.tvBoxRawId ?: episode.url, customRoutes)) {
+                    throw IllegalStateException("该线路类型已关闭")
+                }
                 val result = withContext(Dispatchers.IO) {
                     customRoutes.play(site, episode.tvBoxPlayFlag.orEmpty(), episode.tvBoxRawId ?: episode.url)
                 }
                 val resolvedUrl = result.url.trim()
+                if (!allowsTvBoxEpisode(episode.tvBoxPlayFlag.orEmpty(), resolvedUrl, customRoutes)) {
+                    throw IllegalStateException("该线路类型已关闭")
+                }
                 if (!resolvedUrl.startsWith("http://", ignoreCase = true) && !resolvedUrl.startsWith("https://", ignoreCase = true)) {
                     throw IllegalStateException("自定义线路未返回有效播放地址")
                 }
@@ -1580,7 +1630,10 @@ class PlaybackService(
                 lookup.complete.completeExceptionally(error)
             }
         }
-        return if (complete) lookup.complete.await() else lookup.first.await()
+        val result = if (complete) lookup.complete.await() else lookup.first.await()
+        // A filter/route change must not hand the caller a stale in-flight catalogue.
+        if (version != routeVersion) return candidates(item, hints, complete)
+        return result
     }
 
     suspend fun mp4Chapters(url: String): ChapterMarks {
@@ -1693,59 +1746,54 @@ class PlaybackService(
             text.contains("csp_bili")
     }
 
-    private fun isCloudDriveTvBoxSite(site: TvBoxSite): Boolean {
+    private fun isMagnetTvBoxSite(site: TvBoxSite): Boolean {
         val text = "${site.key} ${site.name} ${site.api}".lowercase(Locale.US)
-        return text.contains("duopan") ||
-            text.contains("wangpan") ||
-            text.contains("4k") ||
-            text.contains("玩偶") ||
-            text.contains("蜡笔") ||
-            text.contains("木偶") ||
-            text.contains("花卷") ||
-            text.contains("观影") ||
-            text.contains("七味") ||
-            text.contains("盘库") ||
-            text.contains("虎斑") ||
-            text.contains("多多") ||
-            text.contains("立播") ||
-            text.contains("原盘") ||
-            text.contains("蜗牛") ||
-            text.contains("盘迷") ||
-            text.contains("优汐") ||
-            text.contains("夸克") ||
-            text.contains("阿里") ||
-            text.contains("网盘") ||
-            PlaybackMatchers.classifyCloudDrive(text) != null
+        return PlaybackMatchers.isMagnetRoute(text) ||
+            listOf("csp_new6v", "csp_sixv", "csp_jianpian", "csp_meijumi", "csp_xunlei8", "csp_dianyingg").any { it in text }
     }
 
-    private fun selectTvBoxSites(all: List<TvBoxSite>, loggedInDrives: Set<CloudDriveProvider>): List<TvBoxSite> {
-        val eligible = all.filter { it.searchable && it.type in setOf(0, 1, 3, 4) && !isUtilityTvBoxSite(it) }
-            .ifEmpty { all.filter { it.searchable && it.type in setOf(0, 1, 3, 4) && !it.key.equals("push_agent", ignoreCase = true) } }
-        if (eligible.isEmpty()) return emptyList()
+    private fun isCloudDriveTvBoxSite(site: TvBoxSite): Boolean {
+        val api = site.api.lowercase(Locale.US)
+        return PlaybackMatchers.isCloudRoute("${site.key} ${site.name}") || listOf(
+            "csp_panwebshare", "csp_panali", "csp_panquark", "csp_panuc", "csp_panbaidu",
+            "csp_panxunlei", "csp_panguangya", "csp_pantianyi", "csp_pan123", "csp_pansou",
+            "csp_wogg", "csp_seedhub", "csp_qiwei", "csp_banyundao", "csp_4kzhinan",
+            "csp_aipan", "csp_yidong4k", "csp_kkpan", "csp_jike", "csp_shuangxing",
+            "csp_mipan", "csp_kule", "csp_baiku", "csp_qupanso", "csp_s_zps",
+            "csp_ypanso", "csp_bpanso", "csp_kkss", "csp_uuss", "csp_mydrive"
+        ).any { api.startsWith(it) }
+    }
 
-        val cloudMatched = ArrayList<TvBoxSite>()
-        val directSites = ArrayList<TvBoxSite>()
-        val cloudUnmatched = ArrayList<TvBoxSite>()
-        for (site in eligible) {
-            val exclusiveDrive = PlaybackMatchers.classifyCloudDrive("${site.key} ${site.name}")
-            when {
-                exclusiveDrive != null && exclusiveDrive !in loggedInDrives -> cloudUnmatched.add(site)
-                isCloudDriveTvBoxSite(site) -> if (loggedInDrives.isNotEmpty()) cloudMatched.add(site) else cloudUnmatched.add(site)
-                else -> directSites.add(site)
-            }
+    private fun allowsTvBoxEpisode(line: String, url: String, resolver: CustomRouteResolver): Boolean {
+        return (resolver.magnetRoutesEnabled() || (!PlaybackMatchers.isMagnetRoute(line) && !PlaybackMatchers.isMagnetUrl(url))) &&
+            (resolver.cloudRoutesEnabled() || (!PlaybackMatchers.isCloudRoute(line) && !PlaybackMatchers.isCloudUrl(url)))
+    }
+
+    private fun selectTvBoxSites(
+        all: List<TvBoxSite>,
+        loggedInDrives: Set<CloudDriveProvider>,
+        resolver: CustomRouteResolver,
+        workId: String,
+    ): List<TvBoxSite> {
+        val now = catalogueClock()
+        val eligible = all.filter { site ->
+            site.searchable && site.type in setOf(0, 1, 3, 4) && !isUtilityTvBoxSite(site) &&
+                (resolver.cloudRoutesEnabled() || !isCloudDriveTvBoxSite(site)) &&
+                (resolver.magnetRoutesEnabled() || !isMagnetTvBoxSite(site)) &&
+                synchronized(lock) { (failures["tvbox:${site.key}"]?.until ?: 0L) <= now } &&
+                health?.rankFor("tvbox:${site.key}", workId, now)?.cooled != true
         }
-        val selected = ArrayList<TvBoxSite>(16)
-        if (loggedInDrives.isNotEmpty()) {
-            // Prioritize logged-in cloud drive sites (4K Quark/UC/Ali) + balanced fast direct-play sites.
-            selected.addAll(cloudMatched.take(8))
-            selected.addAll(directSites.take(16 - selected.size))
-            if (selected.size < 16) selected.addAll(cloudMatched.drop(8).take(16 - selected.size))
-            if (selected.size < 16) selected.addAll(cloudUnmatched.take(16 - selected.size))
-        } else {
-            selected.addAll(directSites.take(12))
-            if (selected.size < 16) selected.addAll(cloudUnmatched.take(16 - selected.size))
-        }
-        return selected
+        return eligible.sortedWith(
+            compareBy<TvBoxSite> { site ->
+                when {
+                    isMagnetTvBoxSite(site) -> 3
+                    !isCloudDriveTvBoxSite(site) -> 0
+                    PlaybackMatchers.classifyCloudDrive("${site.key} ${site.name}")?.let { it in loggedInDrives } == true -> 1
+                    else -> 2
+                }
+            }.thenByDescending { health?.rankFor("tvbox:${it.key}", workId, now)?.rank ?: 0.5 }
+                .thenBy { synchronized(lock) { tvBoxLatencyMs["tvbox:${it.key}"] ?: 1500.0 } }
+        ).take(16)
     }
 
     private suspend fun searchCustomRouteCandidates(
@@ -1756,7 +1804,7 @@ class PlaybackService(
     ): List<Candidate> = coroutineScope {
         val cfg = resolver.loadActiveConfig() ?: throw IllegalStateException(Copy.Extra.UNAVAILABLE)
         val loggedInDrives = resolver.configuredCloudProviders()
-        val sites = selectTvBoxSites(cfg.sites, loggedInDrives)
+        val sites = selectTvBoxSites(cfg.sites, loggedInDrives, resolver, item.id)
         if (sites.isEmpty()) throw IllegalStateException(Copy.Extra.SOURCE_UNAVAILABLE)
 
         val terms = PlaybackMatchers.workTerms(item.title, hints.aliases ?: emptyList())
@@ -1785,8 +1833,14 @@ class PlaybackService(
                 val seen = HashSet<String>()
                 withTimeout(catalogueTimeoutMs.toLong()) {
                     searchLoop@ for (term in terms) {
+                        val started = catalogueClock()
                         val list = resolver.search(site, term, quick = true)
-                        synchronized(lock) { successes++ }
+                        val elapsed = (catalogueClock() - started).coerceAtLeast(0L).toDouble()
+                        synchronized(lock) {
+                            successes++
+                            val old = tvBoxLatencyMs[sourceKey]
+                            tvBoxLatencyMs[sourceKey] = if (old == null) elapsed else old * 0.7 + elapsed * 0.3
+                        }
                         val matching = list.asSequence()
                             .filter { PlaybackMatchers.matchTvBoxTitleLoose(item, toRawVod(it), hints) != null }
                             .take(3)
@@ -1803,7 +1857,11 @@ class PlaybackService(
                             } else {
                                 PlaybackMatchers.parseTvBoxLines(site.key, fullVod.playFrom, fullVod.playUrl, loggedInDrives)
                             }
-                            val lines = parsedLines.mapNotNull { l -> if (range != null) PlaybackMatchers.runOf(l, range) else l }
+                            val lines = parsedLines.mapNotNull { line ->
+                                val filtered = line.episodes.filter { allowsTvBoxEpisode(line.name, it.url, resolver) }
+                                if (filtered.isEmpty()) null else line.copy(episodes = filtered)
+                            }.mapNotNull { l -> if (range != null) PlaybackMatchers.runOf(l, range) else l }
+                                .sortedByDescending { PlaybackMatchers.tvBoxPlayLineScore(it.name, loggedInDrives) }
                             if (lines.isNotEmpty()) {
                                 val bestLineScore = lines.maxOf { PlaybackMatchers.tvBoxPlayLineScore(it.name, loggedInDrives) }
                                 val syntheticSource = PlaySource(
@@ -1830,9 +1888,17 @@ class PlaybackService(
                         if (found.isNotEmpty()) break@searchLoop
                     }
                 }
+                synchronized(lock) { failures.remove(sourceKey) }
                 found
             } catch (t: Throwable) {
                 if (t is CancellationException && t !is TimeoutCancellationException) throw t
+                synchronized(lock) {
+                    val before = failures[sourceKey]
+                    val count = (before?.count ?: 0) + 1
+                    failures[sourceKey] = FailureState(count = count,
+                        until = if (count >= 3) catalogueClock() + 30_000L else 0L,
+                        since = before?.since ?: catalogueClock())
+                }
                 onFailureLog(sourceKey, "tvbox-search: ${t.message}", catalogueClock() - asked)
                 throw t
             }

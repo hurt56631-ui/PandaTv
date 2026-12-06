@@ -34,11 +34,12 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.coroutineContext
 
-class ImageLoader(context: Context) {
+class ImageLoader(context: Context, private val artwork: app.panda.tv.data.TmdbArtwork? = null) {
     private val cacheDir = File(context.cacheDir, "images").apply { mkdirs() }
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val netSemaphore = Semaphore(6)
+    private val netSemaphore = Semaphore(if (TvMotion.isConstrained(context)) 4 else 6)
+    private val heroNetSemaphore = Semaphore(2)
     /** Cap concurrent Bitmap decodes so 4-core Cortex-A53 TVs keep UI & RenderThread at 60fps while scrolling. */
     private val decodeSemaphore = Semaphore(if (TvMotion.isConstrained(context)) 2 else 3)
     private val flights = HashMap<String, CompletableDeferred<ByteArray?>>()
@@ -81,9 +82,10 @@ class ImageLoader(context: Context) {
         reqWidth: Int,
         reqHeight: Int,
         circleTopCrop: Boolean = false,
+        priority: Boolean = false,
         onResult: ((Boolean) -> Unit)? = null,
     ) {
-        val validUrl = Normalize.imageUrl(rawUrl)?.let { u ->
+        val validUrl = (Normalize.imageUrl(rawUrl) ?: artwork?.imageUrl(rawUrl))?.let { u ->
             if (u.startsWith("http://")) "https://${u.substring(7)}" else u
         }
         if (validUrl == null) {
@@ -122,7 +124,7 @@ class ImageLoader(context: Context) {
 
         val job = scope.launch {
             try {
-                val bytes = fetchBytes(validUrl)
+                val bytes = fetchBytes(validUrl, priority)
                 coroutineContext.ensureActive()
                 val bitmap = if (bytes != null) {
                     decodeSemaphore.acquire()
@@ -173,7 +175,7 @@ class ImageLoader(context: Context) {
         view.setTag(R.id.tag_image_job, job)
     }
 
-    private suspend fun fetchBytes(url: String): ByteArray? {
+    private suspend fun fetchBytes(url: String, priority: Boolean): ByteArray? {
         val diskFile = File(cacheDir, sha256(url))
         if (diskFile.exists() && diskFile.length() > 0L) {
             val cachedBytes = runCatching { diskFile.readBytes() }.getOrNull()
@@ -198,7 +200,7 @@ class ImageLoader(context: Context) {
         if (existing != null) return existing!!.await()
         val deferred = created!!
         return try {
-            val bytes = downloadWithRetries(url)
+            val bytes = downloadWithRetries(url, priority)
             if (bytes != null && bytes.isNotEmpty()) {
                 writeDisk(diskFile, bytes)
             }
@@ -214,8 +216,9 @@ class ImageLoader(context: Context) {
         }
     }
 
-    private suspend fun downloadWithRetries(url: String): ByteArray? = withContext(Dispatchers.IO) {
-        netSemaphore.acquire()
+    private suspend fun downloadWithRetries(url: String, priority: Boolean): ByteArray? = withContext(Dispatchers.IO) {
+        val limiter = if (priority) heroNetSemaphore else netSemaphore
+        limiter.acquire()
         try {
             for ((connectMs, readMs) in ATTEMPTS) {
                 coroutineContext.ensureActive()
@@ -230,8 +233,9 @@ class ImageLoader(context: Context) {
                         readTimeoutMs = readMs,
                     )
                     try {
+                        if (resp.statusCode in 400..499 && resp.statusCode !in setOf(408, 429)) return@withContext null
                         if (resp.statusCode !in 200..299) continue
-                        val finalNorm = Normalize.imageUrl(resp.finalUrl)
+                        val finalNorm = Normalize.imageUrl(resp.finalUrl) ?: artwork?.imageUrl(resp.finalUrl)
                         if (finalNorm == null || !finalNorm.startsWith("https://")) return@withContext null
                         val ctype = resp.contentType.lowercase(java.util.Locale.US)
                         if (!ctype.startsWith("image/") || ctype.contains("avif")) return@withContext null
@@ -248,7 +252,7 @@ class ImageLoader(context: Context) {
             }
             null
         } finally {
-            netSemaphore.release()
+            limiter.release()
         }
     }
 
@@ -295,7 +299,7 @@ class ImageLoader(context: Context) {
 
         val opts = BitmapFactory.Options().apply {
             inSampleSize = calcSampleSize(bounds.outWidth, bounds.outHeight, reqW, reqH)
-            inPreferredConfig = if (circleTopCrop) Bitmap.Config.ARGB_8888 else Bitmap.Config.RGB_565
+            inPreferredConfig = if (circleTopCrop || reqW >= 1200) Bitmap.Config.ARGB_8888 else Bitmap.Config.RGB_565
             inTempStorage = tempBuf
         }
         val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
@@ -348,7 +352,7 @@ class ImageLoader(context: Context) {
     companion object {
         private const val HEX = "0123456789abcdef"
         private val ATTEMPTS = listOf(1500 to 3500, 2500 to 5500, 5000 to 9000)
-        private const val MAX_DISK_BYTES = 36L * 1024L * 1024L
+        private const val MAX_DISK_BYTES = 96L * 1024L * 1024L
         private const val TOUCH_INTERVAL_MS = 15 * 60_000L
         private const val PRUNE_EVERY_WRITES = 24
         private val FADE_INTERPOLATOR = DecelerateInterpolator(1.6f)

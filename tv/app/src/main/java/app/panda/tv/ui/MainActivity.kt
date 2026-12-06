@@ -13,6 +13,9 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import app.panda.tv.PandaTvApp
+import app.panda.tv.data.DoubanCollections
+import app.panda.tv.data.DoubanCollection
+import app.panda.tv.model.MediaItem
 import app.panda.tv.model.Copy
 import app.panda.tv.model.MediaType
 import app.panda.tv.model.Rules
@@ -34,7 +37,7 @@ class MainActivity : Activity(), Navigator {
         private set
 
     private lateinit var rootLayout: FrameLayout
-    private lateinit var mainCol: LinearLayout
+    private lateinit var mainCol: FrameLayout
     private lateinit var topBarWrap: LinearLayout
     private lateinit var contentFrame: FrameLayout
     private lateinit var toastView: TextView
@@ -49,10 +52,15 @@ class MainActivity : Activity(), Navigator {
     private val rootCache = LinkedHashMap<String, Screen>(4, .75f, true)
     private val channelPages = HashMap<MediaType, ChannelPageState>()
     private var resumeRootContent = false
+    private var railOpen = false
+    private var railReturnFocus: View? = null
     private var rememberFocusChanges = true
     private var focusObserver: ViewTreeObserver? = null
     private val focusMemory = ViewTreeObserver.OnGlobalFocusChangeListener { _, focused ->
         if (rememberFocusChanges) stack.lastOrNull()?.rememberContentFocus(focused)
+        if (Theme.isArctic && railOpen && focused != null && isDescendant(focused, contentFrame)) {
+            setRailOpen(false)
+        }
     }
     private val focusAttachment = object : View.OnAttachStateChangeListener {
         override fun onViewAttachedToWindow(view: View) = bindFocusMemory()
@@ -69,22 +77,28 @@ class MainActivity : Activity(), Navigator {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         app = application as PandaTvApp
+        Theme.loadAppearance(this)
 
         rootLayout = FrameLayout(this).apply {
             setBackgroundColor(Theme.INK_950)
         }
-        mainCol = Theme.headerFirstColumn(this).apply {
+        // The desktop shell overlays chrome on its scrolling viewport. Only Home
+        // bleeds underneath the bar; other screens reserve the normal header space.
+        mainCol = FrameLayout(this).apply {
             clipChildren = true
+            descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
         topBarWrap = buildTopBar()
         contentFrame = FrameLayout(this).apply {
             clipChildren = true
             clipToPadding = true
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
-        mainCol.addView(topBarWrap)
         mainCol.addView(contentFrame)
+        mainCol.addView(topBarWrap, if (Theme.isArctic)
+            FrameLayout.LayoutParams(Theme.railWidth(this), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START)
+        else FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
         rootLayout.addView(mainCol)
 
         toastView = Theme.label(this, sp = 14f, color = Theme.PAPER_100, bold = true, maxLines = 2).apply {
@@ -166,6 +180,12 @@ class MainActivity : Activity(), Navigator {
                     replaceRoot("live") { LiveScreen(this, this, route) }
                 }
                 i == 0 -> return false
+                key == "collection" -> {
+                    val collectionId = route.getString("id") ?: break
+                    val user = route.getBoolean("user")
+                    if (!DoubanCollections.valid(collectionId, user)) break
+                    openCollection(DoubanCollection(collectionId, route.getString("title") ?: "豆瓣片单", user))
+                }
                 key == "detail" -> pushScreen(DetailScreen(this, this, route.getString("id") ?: break, route))
                 key == "person" -> openPerson(route.getString("id") ?: break, route.getString("name"), route.getString("photo"))
                 key == "search" -> pushScreen(SearchScreen(this, this, route))
@@ -188,7 +208,8 @@ class MainActivity : Activity(), Navigator {
         val chrome = pages.getString("chrome")
         if (chrome != null) {
             stack.lastOrNull()?.pendingFocus = null
-            (launchers[chrome] ?: navPills[chrome])?.post { (launchers[chrome] ?: navPills[chrome])?.requestFocus() }
+            if (!Theme.isArctic) (launchers[chrome] ?: navPills[chrome])?.post { (launchers[chrome] ?: navPills[chrome])?.requestFocus() }
+            else stack.lastOrNull()?.view?.post { stack.lastOrNull()?.let { focusScreenContent(it) } }
         }
         return stack.isNotEmpty()
     }
@@ -241,6 +262,7 @@ class MainActivity : Activity(), Navigator {
             (event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER || event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER)
         ) return true
         if (playerCheckOverlay != null || modalOverlay != null) return super.dispatchKeyEvent(event)
+        if (Theme.isArctic && event.action == KeyEvent.ACTION_DOWN && handleRailKey(event)) return true
         if (stack.lastOrNull()?.dispatchRemoteKey(event) == true) return true
         return super.dispatchKeyEvent(event)
     }
@@ -256,6 +278,7 @@ class MainActivity : Activity(), Navigator {
             return
         }
         val top = stack.lastOrNull()
+        if (Theme.isArctic && railOpen) { returnFromRail(); return }
         if (top != null && top.onBackPressed()) return
         if (top is RecoveryScreen) {
             @Suppress("DEPRECATION")
@@ -276,24 +299,37 @@ class MainActivity : Activity(), Navigator {
 
     private fun buildTopBar(): LinearLayout {
         val m = Theme.metrics(this)
+        val rail = Theme.isArctic
+        val match = ViewGroup.LayoutParams.MATCH_PARENT
+        val wrapContent = ViewGroup.LayoutParams.WRAP_CONTENT
+        fun railItem(): LinearLayout.LayoutParams =
+            LinearLayout.LayoutParams(match, Theme.dp(this, 32)).apply { bottomMargin = Theme.dp(this@MainActivity, 2) }
         val wrap = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Theme.INK_950)
-            setPadding(0, (m.safeV - Theme.dp(this@MainActivity, 11)).coerceAtLeast(0), 0, 0)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+            if (rail) setPadding(Theme.dp(this@MainActivity, 5), Theme.dp(this@MainActivity, 16),
+                Theme.dp(this@MainActivity, 5), Theme.dp(this@MainActivity, 16))
+            else setPadding(0, (m.safeV - Theme.dp(this@MainActivity, 11)).coerceAtLeast(0), 0, 0)
+            layoutParams = LinearLayout.LayoutParams(match, if (rail) match else wrapContent)
         }
         val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            orientation = if (rail) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+            gravity = if (rail) Gravity.CENTER_HORIZONTAL else Gravity.CENTER_VERTICAL
             clipChildren = false
             clipToPadding = false
-            setPadding(m.pageH, Theme.dp(this@MainActivity, 11), m.pageH, Theme.dp(this@MainActivity, 9))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Theme.dp(this@MainActivity, 64))
+            if (rail) setPadding(Theme.dp(this@MainActivity, 3), Theme.dp(this@MainActivity, 10),
+                Theme.dp(this@MainActivity, 3), Theme.dp(this@MainActivity, 8))
+            else setPadding(m.pageH, Theme.dp(this@MainActivity, 11), m.pageH, Theme.dp(this@MainActivity, 9))
+            layoutParams = LinearLayout.LayoutParams(match, if (rail) match else Theme.dp(this@MainActivity, 64))
+            if (rail) background = Theme.box(Theme.surfaceTint(190), Theme.LINE_2, radiusDp = 16, ctx = this@MainActivity)
         }
 
         val logo = PandaLogoView(this).apply {
             val sz = Theme.dp(this@MainActivity, 27)
-            layoutParams = LinearLayout.LayoutParams(sz, sz).apply { rightMargin = Theme.dp(this@MainActivity, 9) }
+            layoutParams = LinearLayout.LayoutParams(sz, sz).apply {
+                if (rail) bottomMargin = Theme.dp(this@MainActivity, 11)
+                else rightMargin = Theme.dp(this@MainActivity, 9)
+            }
         }
         val brand = Theme.label(this, Copy.App.NAME, sp = 18.5f, color = Theme.PAPER_100, bold = true).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -301,31 +337,37 @@ class MainActivity : Activity(), Navigator {
             }
         }
         bar.addView(logo)
-        bar.addView(brand)
+        if (!rail) bar.addView(brand)
 
-        // Native TV OS floating capsule dock for primary navigation tabs
+        // Arctic uses a vertical remote-friendly dock; Panda retains the horizontal dock.
         navDock = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            orientation = if (rail) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+            gravity = if (rail) Gravity.CENTER_HORIZONTAL else Gravity.CENTER_VERTICAL
             clipChildren = false
             clipToPadding = false
             val pad = Theme.dp(this@MainActivity, 4)
             setPadding(pad, pad, pad, pad)
-            background = Theme.box(Theme.INK_900, Theme.LINE, radiusDp = 999, ctx = this@MainActivity)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            background = if (rail) null else Theme.box(Theme.INK_900, Theme.LINE, radiusDp = 999, ctx = this@MainActivity)
+            layoutParams = LinearLayout.LayoutParams(if (rail) match else wrapContent, wrapContent)
         }
 
         fun addTab(key: String, label: String, last: Boolean = false, onClick: () -> Unit) {
             val pill = Theme.navPill(this, label).apply {
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                layoutParams = if (rail) railItem() else LinearLayout.LayoutParams(wrapContent, wrapContent).apply {
                     if (!last) rightMargin = Theme.dp(this@MainActivity, 2)
                 }
+                if (rail) setPadding(0, 0, 0, 0)
                 setOnClickListener { onClick() }
                 setOnKeyListener { _, code, event ->
                     val screen = stack.lastOrNull()
-                    if (event.action != KeyEvent.ACTION_DOWN || code != KeyEvent.KEYCODE_DPAD_DOWN ||
+                    val enter = if (rail) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_DOWN
+                    if (event.action != KeyEvent.ACTION_DOWN || code != enter ||
                         stack.size != 1 || screen?.activeTab != key
                     ) return@setOnKeyListener false
+                    if (screen is HomeScreen) {
+                        resumeRootContent = false
+                        return@setOnKeyListener screen.focusHeroFromBar()
+                    }
                     if (resumeRootContent) {
                         resumeRootContent = false
                         if (screen.restoreContentFocus()) return@setOnKeyListener true
@@ -346,7 +388,9 @@ class MainActivity : Activity(), Navigator {
         addTab("me", Copy.Nav.ME, last = true) { openMe() }
         bar.addView(navDock)
 
-        bar.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
+        bar.addView(View(this).apply {
+            layoutParams = if (rail) LinearLayout.LayoutParams(1, 0, 1f) else LinearLayout.LayoutParams(0, 1, 1f)
+        })
 
         val tvBoxBtn = Theme.pillButton(this, "线路", icon = TvIcon.LINE, padH = 12, padV = 7, sp = 13f).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -362,6 +406,15 @@ class MainActivity : Activity(), Navigator {
         }
         val settingsBtn = Theme.pillButton(this, Copy.Nav.SETTINGS, icon = TvIcon.SETTINGS, padH = 13, padV = 7, sp = 13f).apply {
             setOnClickListener { openSettings() }
+        }
+        if (rail) {
+            for (btn in listOf(tvBoxBtn, searchBtn, settingsBtn)) {
+                btn.layoutParams = railItem()
+                btn.setPadding(Theme.dp(this, 3), 0, Theme.dp(this, 3), 0)
+                for (i in 0 until btn.childCount) {
+                    (btn.getChildAt(i) as? TextView)?.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, Theme.sp(this, 11.5f).toFloat())
+                }
+            }
         }
         bar.addView(tvBoxBtn)
         bar.addView(searchBtn)
@@ -404,7 +457,9 @@ class MainActivity : Activity(), Navigator {
             syncChrome(screen)
             screen.onShown()
             resumeRootContent = cached != null || screen.hasContentFocusMemory()
-            if (hadPrior) navPills[screen.activeTab]?.requestFocus()
+            if (Theme.isArctic) screen.view.post {
+                if (stack.lastOrNull() === screen && !railOpen) focusScreenContent(screen)
+            } else if (hadPrior || screen is HomeScreen) navPills[screen.activeTab]?.requestFocus()
         } finally {
             rememberFocusChanges = true
         }
@@ -426,14 +481,44 @@ class MainActivity : Activity(), Navigator {
     }
 
     private fun syncChrome(screen: Screen) {
-        topBarWrap.visibility = if (screen.showTopBar) View.VISIBLE else View.GONE
+        if (Theme.isArctic) {
+            setRailOpen(false)
+            railReturnFocus = null
+        } else topBarWrap.visibility = if (screen.showTopBar) View.VISIBLE else View.GONE
+        val m = Theme.metrics(this)
+        val barHeight = Theme.dp(this, 64) + (m.safeV - Theme.dp(this, 11)).coerceAtLeast(0)
+        val margin = if (!Theme.isArctic && screen.showTopBar && screen !is HomeScreen) barHeight else 0
+        val railMargin = 0 // Overlay rail never reserves screen space.
+        val lp = contentFrame.layoutParams as FrameLayout.LayoutParams
+        if (lp.topMargin != margin || lp.leftMargin != railMargin) {
+            lp.topMargin = margin
+            lp.leftMargin = railMargin
+            contentFrame.layoutParams = lp
+        }
+        setChromeFloating(screen is HomeScreen)
         for ((k, v) in navPills) {
             v.isSelected = (k == screen.activeTab)
         }
     }
 
+    private var floatingChrome = false
+
+    private fun setChromeFloating(floating: Boolean) {
+        floatingChrome = floating
+        topBarWrap.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+        navDock.background = if (Theme.isArctic) null else Theme.box(if (floating) Theme.surfaceTint(150) else Theme.INK_900,
+            Theme.LINE, radiusDp = 999, ctx = this)
+    }
+
+    override fun setHomeHeroVisible(visible: Boolean) {
+        if (stack.lastOrNull() is HomeScreen) setChromeFloating(true)
+    }
+
     override fun openHome() {
         replaceRoot("home") { HomeScreen(this, this) }
+        // Explicit Home navigation always returns to the featured artwork.
+        (stack.lastOrNull() as? HomeScreen)?.resetToHero()
+        resumeRootContent = false
     }
 
     override fun openChannel(type: MediaType) {
@@ -469,13 +554,22 @@ class MainActivity : Activity(), Navigator {
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     rightMargin = Theme.dp(this@MainActivity, 2)
                 }
+                if (Theme.isArctic) {
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Theme.dp(this@MainActivity, 32)).apply {
+                        bottomMargin = Theme.dp(this@MainActivity, 2)
+                    }
+                    setPadding(0, 0, 0, 0)
+                }
                 setOnClickListener { openLive() }
             }
             val meIndex = navDock.indexOfChild(navPills["me"])
             navDock.addView(pill, if (meIndex >= 0) meIndex else navDock.childCount)
             navPills["live"] = pill
             livePill = pill
-            stack.lastOrNull()?.let { syncChrome(it) }
+            stack.lastOrNull()?.let { screen ->
+                if (!Theme.isArctic) syncChrome(screen)
+                else for ((key, tab) in navPills) tab.isSelected = key == screen.activeTab
+            }
         } else if (!hasLive && existing != null) {
             navDock.removeView(existing)
             navPills.remove("live")
@@ -506,6 +600,10 @@ class MainActivity : Activity(), Navigator {
         if (app.userStore.recovery().needed) { openRecovery(); return }
         if (stack.lastOrNull() is CloudDriveScreen) return
         pushScreen(CloudDriveScreen(this, this))
+    }
+
+    override fun openCollection(spec: DoubanCollection, initial: List<MediaItem>) {
+        pushScreen(CollectionScreen(this, this, spec, initial))
     }
 
     override fun openDetail(id: String) {
@@ -620,7 +718,9 @@ class MainActivity : Activity(), Navigator {
                     val target = prev.lastFocused
                     if (target != null && (target in launchers.values || target in navPills.values) && target.isShown) target.requestFocus()
                     else if (prev.pendingFocus != null) prev.restoreRouteFocus()
-                    else if (!prev.restoreContentFocus() && prev.view.findFocus() == null) focusTopBar()
+                    else if (!prev.restoreContentFocus() && prev.view.findFocus() == null) {
+                        if (Theme.isArctic) focusScreenContent(prev) else focusTopBar()
+                    }
                 } finally {
                     rememberFocusChanges = true
                 }
@@ -727,7 +827,102 @@ class MainActivity : Activity(), Navigator {
         cancelBtn.requestFocus()
     }
 
+    private fun isDescendant(view: View, ancestor: View): Boolean {
+        var parent: View? = view
+        while (parent != null) {
+            if (parent === ancestor) return true
+            parent = parent.parent as? View
+        }
+        return false
+    }
+
+    private fun setRailOpen(open: Boolean) {
+        if (!Theme.isArctic || !::topBarWrap.isInitialized) return
+        railOpen = open
+        topBarWrap.visibility = if (open) View.VISIBLE else View.GONE
+        topBarWrap.descendantFocusability = if (open) ViewGroup.FOCUS_AFTER_DESCENDANTS else ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        if (open) topBarWrap.bringToFront()
+    }
+
+    private fun focusScreenContent(screen: Screen): Boolean {
+        if (screen.restoreContentFocus()) return true
+        if (screen is HomeScreen) return screen.focusHeroFromBar()
+        if (screen is ChannelScreen && screen.focusFilter()) return true
+        return screen.view.requestFocus(View.FOCUS_RIGHT)
+    }
+
+    private fun openRail(): Boolean {
+        val screen = stack.lastOrNull() ?: return false
+        if (!screen.showTopBar || !screen.allowsRailNavigation()) return false
+        if (railOpen) return true
+        railReturnFocus = currentFocus?.takeIf { isDescendant(it, screen.view) }
+        screen.rememberContentFocus(railReturnFocus)
+        setRailOpen(true)
+        val key = screen.chromeFocusKey
+        if ((launchers[key] ?: navPills[key] ?: navPills["home"])?.requestFocus() != true) {
+            setRailOpen(false)
+            return false
+        }
+        return true
+    }
+
+    private fun returnFromRail(): Boolean {
+        val screen = stack.lastOrNull() ?: return false
+        val target = railReturnFocus
+        railReturnFocus = null
+        if (target != null && target.isAttachedToWindow && target.isShown && isDescendant(target, screen.view) && target.requestFocus()) {
+            setRailOpen(false)
+        } else {
+            setRailOpen(false)
+            focusScreenContent(screen)
+        }
+        return true
+    }
+
+    private fun handleRailKey(event: KeyEvent): Boolean {
+        val screen = stack.lastOrNull() ?: return false
+        if (!screen.showTopBar || !screen.allowsRailNavigation()) return false
+        if (railOpen) {
+            if (event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) return returnFromRail()
+            // Let Activity.onBackPressed handle Back once, on key release.
+            // Prevent vertical focus from wandering from the first/last menu item into content.
+            if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP || event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                val focus = currentFocus ?: return true
+                val direction = if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP) View.FOCUS_UP else View.FOCUS_DOWN
+                android.view.FocusFinder.getInstance().findNextFocus(topBarWrap, focus, direction)?.requestFocus(direction)
+                return true
+            }
+            if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) return true
+            return false
+        }
+        if (event.keyCode == KeyEvent.KEYCODE_MENU) return openRail()
+        if (event.keyCode != KeyEvent.KEYCODE_DPAD_LEFT) return false
+        val focus = currentFocus ?: return openRail()
+        var node: View? = focus
+        while (node != null && node !== screen.view) {
+            if (node is androidx.leanback.widget.BaseGridView) {
+                val holder = node.findContainingViewHolder(focus)
+                if (holder != null) {
+                    val position = holder.bindingAdapterPosition
+                    if (position < 0) return false
+                    if (node is androidx.leanback.widget.HorizontalGridView) {
+                        return if (position == 0) openRail() else false
+                    }
+                    if (node is androidx.leanback.widget.VerticalGridView && holder.itemView is MediaCardView) {
+                        // Actual first-column bounds work for both 4- and 6-column grids.
+                        return if (holder.itemView.left <= node.paddingLeft + Theme.dp(this, 12)) openRail() else false
+                    }
+                }
+            }
+            node = node.parent as? View
+        }
+        val group = screen.view as? ViewGroup ?: return false
+        val next = android.view.FocusFinder.getInstance().findNextFocus(group, focus, View.FOCUS_LEFT)
+        return if (next == null || next === focus) openRail() else false
+    }
+
     override fun focusTopBar() {
+        if (Theme.isArctic) { openRail(); return }
         if (!topBarWrap.isShown) return
         val key = stack.lastOrNull()?.chromeFocusKey
         (launchers[key] ?: navPills[key] ?: navPills["home"])?.requestFocus()

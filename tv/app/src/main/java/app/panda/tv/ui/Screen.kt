@@ -21,6 +21,7 @@ interface Navigator {
     fun openSettings()
     fun openTvBoxConfig()
     fun openCloudDrives()
+    fun openCollection(spec: app.panda.tv.data.DoubanCollection, initial: List<app.panda.tv.model.MediaItem> = emptyList()) {}
     fun openDetail(id: String)
     fun openPerson(id: String, nameHint: String? = null, photoHint: String? = null)
     fun openPlayer(id: String, episode: Int? = null, episodeKey: String? = null)
@@ -30,6 +31,7 @@ interface Navigator {
     fun toast(text: String)
     fun confirm(title: String, confirmText: String, destructive: Boolean = false, onConfirm: () -> Unit)
     fun focusTopBar()
+    fun setHomeHeroVisible(visible: Boolean) {}
     fun saveUser(action: (UserState) -> StateAction, onSaved: (UserState) -> Unit = {})
     fun saveUser(action: StateAction, onSaved: (UserState) -> Unit = {}) = saveUser({ action }, onSaved)
 }
@@ -129,5 +131,6 @@ abstract class Screen(val ctx: Context, val nav: Navigator) {
     open fun onHidden() {}
     open fun onDestroy() {}
     open fun onBackPressed(): Boolean = false
+    open fun allowsRailNavigation(): Boolean = true
     open fun dispatchRemoteKey(event: KeyEvent): Boolean = false
 }

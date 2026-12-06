@@ -53,7 +53,7 @@ class LivePlayerScreen(
 ) : Screen(ctx, nav) {
     override val showTopBar: Boolean = false
 
-    private val m = Theme.metrics(ctx)
+    private val m = CinemaTheme.metrics(ctx)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val root = FrameLayout(ctx).apply {
         setBackgroundColor(Color.BLACK)
@@ -65,39 +65,39 @@ class LivePlayerScreen(
     }
     private val videoShutter = View(ctx).apply { setBackgroundColor(Color.BLACK) }
     private val centerSpinner = ProgressBar(ctx).apply {
-        indeterminateTintList = android.content.res.ColorStateList.valueOf(Theme.BAMBOO_400)
+        indeterminateTintList = android.content.res.ColorStateList.valueOf(CinemaTheme.BAMBOO_400)
     }
     private val topShade = LinearLayout(ctx).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         clipChildren = false
         clipToPadding = false
-        setPadding(m.pageH, m.safeV + Theme.dp(ctx, 4), m.pageH, Theme.dp(ctx, 20))
+        setPadding(m.pageH, m.safeV + CinemaTheme.dp(ctx, 4), m.pageH, CinemaTheme.dp(ctx, 20))
         background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xE00E0D0B.toInt(), Color.TRANSPARENT))
     }
-    private val titleTv = Theme.label(ctx, "", sp = 21f, color = Theme.PAPER_100, bold = true, maxLines = 1)
-    private val subtitleTv = Theme.label(ctx, "", sp = 13f, color = Theme.PAPER_70, maxLines = 1)
-    private val channelBtn = Theme.pillButton(ctx, Copy.Live.CHANNEL_LIST, icon = TvIcon.EPISODES, padH = 14, padV = 7, sp = 13f)
+    private val titleTv = CinemaTheme.label(ctx, "", sp = 21f, color = CinemaTheme.PAPER_100, bold = true, maxLines = 1)
+    private val subtitleTv = CinemaTheme.label(ctx, "", sp = 13f, color = CinemaTheme.PAPER_70, maxLines = 1)
+    private val channelBtn = CinemaTheme.pillButton(ctx, Copy.Live.CHANNEL_LIST, icon = TvIcon.EPISODES, padH = 14, padV = 7, sp = 13f)
     private val bottomShade = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
         clipChildren = false
         clipToPadding = false
-        setPadding(m.pageH, Theme.dp(ctx, 20), m.pageH, m.safeV + Theme.dp(ctx, 4))
+        setPadding(m.pageH, CinemaTheme.dp(ctx, 20), m.pageH, m.safeV + CinemaTheme.dp(ctx, 4))
         background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(0xEB0E0D0B.toInt(), Color.TRANSPARENT))
     }
-    private val hintTv = Theme.label(ctx, Copy.Live.PLAYER_HINT, sp = 13f, color = Theme.PAPER_70, maxLines = 1)
+    private val hintTv = CinemaTheme.label(ctx, Copy.Live.PLAYER_HINT, sp = 13f, color = CinemaTheme.PAPER_70, maxLines = 1)
     private val osdBox = LinearLayout(ctx).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         visibility = View.GONE
-        setPadding(Theme.dp(ctx, 20), Theme.dp(ctx, 10), Theme.dp(ctx, 20), Theme.dp(ctx, 10))
-        background = Theme.box(Theme.GLASS_STRONG, Theme.LINE_2, radiusDp = 999, ctx = ctx)
+        setPadding(CinemaTheme.dp(ctx, 20), CinemaTheme.dp(ctx, 10), CinemaTheme.dp(ctx, 20), CinemaTheme.dp(ctx, 10))
+        background = CinemaTheme.box(CinemaTheme.GLASS_STRONG, CinemaTheme.LINE_2, radiusDp = 999, ctx = ctx)
     }
-    private val osdIcon = TvIconView(ctx, TvIcon.PLAY, Theme.BAMBOO_400).apply {
-        val size = Theme.dp(ctx, 17)
-        layoutParams = LinearLayout.LayoutParams(size, size).apply { rightMargin = Theme.dp(ctx, 8) }
+    private val osdIcon = TvIconView(ctx, TvIcon.PLAY, CinemaTheme.BAMBOO_400).apply {
+        val size = CinemaTheme.dp(ctx, 17)
+        layoutParams = LinearLayout.LayoutParams(size, size).apply { rightMargin = CinemaTheme.dp(ctx, 8) }
     }
-    private val osdTv = Theme.label(ctx, sp = 15f, color = Theme.PAPER_100, bold = true, maxLines = 1)
+    private val osdTv = CinemaTheme.label(ctx, sp = 15f, color = CinemaTheme.PAPER_100, bold = true, maxLines = 1)
     private val errorBox = FrameLayout(ctx).apply {
         visibility = View.GONE
         setBackgroundColor(0xE00E0D0B.toInt())
@@ -110,22 +110,22 @@ class LivePlayerScreen(
     private val drawerPanel = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
         visibility = View.GONE
-        setBackgroundColor(Theme.GLASS_STRONG)
-        setPadding(Theme.dp(ctx, 22), m.safeV + Theme.dp(ctx, 10), Theme.dp(ctx, 18), m.safeV + Theme.dp(ctx, 10))
-        layoutParams = FrameLayout.LayoutParams(Theme.dp(ctx, 510), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START)
+        setBackgroundColor(CinemaTheme.GLASS_STRONG)
+        setPadding(CinemaTheme.dp(ctx, 22), m.safeV + CinemaTheme.dp(ctx, 10), CinemaTheme.dp(ctx, 18), m.safeV + CinemaTheme.dp(ctx, 10))
+        layoutParams = FrameLayout.LayoutParams(CinemaTheme.dp(ctx, 510), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START)
     }
-    private val drawerTitle = Theme.label(ctx, Copy.Live.CHANNEL_LIST, sp = 18f, color = Theme.PAPER_100, bold = true)
+    private val drawerTitle = CinemaTheme.label(ctx, Copy.Live.CHANNEL_LIST, sp = 18f, color = CinemaTheme.PAPER_100, bold = true)
     private val drawerGroups = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(Theme.dp(ctx, 4), Theme.dp(ctx, 10), Theme.dp(ctx, 4), Theme.dp(ctx, 12))
+        setPadding(CinemaTheme.dp(ctx, 4), CinemaTheme.dp(ctx, 10), CinemaTheme.dp(ctx, 4), CinemaTheme.dp(ctx, 12))
     }
     private val drawerGroupButtons = linkedMapOf<String?, TextView>()
     private var drawerGroup: String? = null
     private var drawerChannels: List<LiveChannel> = emptyList()
-    private val drawerGrid = Theme.verticalGrid(ctx).apply {
+    private val drawerGrid = CinemaTheme.verticalGrid(ctx).apply {
         setNumColumns(1)
-        setVerticalSpacing(Theme.dp(ctx, 5))
-        setPadding(0, Theme.dp(ctx, 10), Theme.dp(ctx, 4), Theme.dp(ctx, 12))
+        setVerticalSpacing(CinemaTheme.dp(ctx, 5))
+        setPadding(0, CinemaTheme.dp(ctx, 10), CinemaTheme.dp(ctx, 4), CinemaTheme.dp(ctx, 12))
         clipToPadding = false
         clipChildren = false
     }
@@ -275,27 +275,27 @@ class LivePlayerScreen(
         root.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
             if (r - l != or - ol || b - t != ob - ot) lastVideoSize?.let { adjustVideoAspect(it) }
         }
-        root.addView(centerSpinner, FrameLayout.LayoutParams(Theme.dp(ctx, 46), Theme.dp(ctx, 46), Gravity.CENTER))
+        root.addView(centerSpinner, FrameLayout.LayoutParams(CinemaTheme.dp(ctx, 46), CinemaTheme.dp(ctx, 46), Gravity.CENTER))
 
         osdBox.addView(osdIcon)
         osdBox.addView(osdTv)
         root.addView(osdBox, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
-            topMargin = m.safeV + Theme.dp(ctx, 58)
+            topMargin = m.safeV + CinemaTheme.dp(ctx, 58)
         })
 
-        topShade.addView(Theme.pillButton(ctx, Copy.Action.BACK, icon = TvIcon.BACK, padH = 15, padV = 7, sp = 13.5f).apply {
+        topShade.addView(CinemaTheme.pillButton(ctx, Copy.Action.BACK, icon = TvIcon.BACK, padH = 15, padV = 7, sp = 13.5f).apply {
             isFocusable = false
-            background = Theme.focusBox(ctx, Theme.GLASS_STRONG, Theme.FILL_2, Theme.LINE_2, Theme.BAMBOO_400, radiusDp = 999)
+            background = CinemaTheme.focusBox(ctx, CinemaTheme.GLASS_STRONG, CinemaTheme.FILL_2, CinemaTheme.LINE_2, CinemaTheme.BAMBOO_400, radiusDp = 999)
             setOnClickListener { onBackPressed() }
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                rightMargin = Theme.dp(ctx, 18)
+                rightMargin = CinemaTheme.dp(ctx, 18)
             }
         })
         val heading = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         heading.addView(titleTv)
         heading.addView(subtitleTv.apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = Theme.dp(ctx, 2)
+                topMargin = CinemaTheme.dp(ctx, 2)
             }
         })
         topShade.addView(heading, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -313,10 +313,10 @@ class LivePlayerScreen(
             isFocusable = false
             isVerticalScrollBarEnabled = false
             addView(drawerGroups)
-        }, LinearLayout.LayoutParams(Theme.dp(ctx, 140), -1).apply { rightMargin = Theme.dp(ctx, 12) })
+        }, LinearLayout.LayoutParams(CinemaTheme.dp(ctx, 140), -1).apply { rightMargin = CinemaTheme.dp(ctx, 12) })
         drawerBody.addView(drawerGrid, LinearLayout.LayoutParams(0, -1, 1f))
         drawerPanel.addView(drawerBody, LinearLayout.LayoutParams(-1, 0, 1f))
-        drawerPanel.addView(Theme.label(ctx, Copy.Live.DRAWER_HINT, sp = 11f, color = Theme.PAPER_52))
+        drawerPanel.addView(CinemaTheme.label(ctx, Copy.Live.DRAWER_HINT, sp = 11f, color = CinemaTheme.PAPER_52))
         drawerGrid.setOnKeyInterceptListener { event ->
             event.action == KeyEvent.ACTION_DOWN && when (event.keyCode) {
                 KeyEvent.KEYCODE_DPAD_RIGHT -> true
@@ -473,7 +473,7 @@ class LivePlayerScreen(
         centerSpinner.visibility = View.GONE
         videoShutter.visibility = View.VISIBLE
         errorBox.removeAllViews()
-        val box = Theme.emptyOrErrorBox(ctx, message, Copy.Action.RETRY, focusRetry = !drawerOpen) {
+        val box = CinemaTheme.emptyOrErrorBox(ctx, message, Copy.Action.RETRY, focusRetry = !drawerOpen) {
             if (channels.isEmpty()) {
                 errorBox.visibility = View.GONE
                 startPlaylistLoad()
@@ -483,10 +483,10 @@ class LivePlayerScreen(
                 exoPlayer?.let(::startLine)
             }
         }
-        box.addView(Theme.label(ctx, Copy.Live.ERROR_HINT, sp = 13f, color = Theme.PAPER_70, maxLines = 2).apply {
+        box.addView(CinemaTheme.label(ctx, Copy.Live.ERROR_HINT, sp = 13f, color = CinemaTheme.PAPER_70, maxLines = 2).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
-                topMargin = Theme.dp(ctx, 12)
+                topMargin = CinemaTheme.dp(ctx, 12)
             }
         })
         errorBox.addView(box)
@@ -518,7 +518,7 @@ class LivePlayerScreen(
         drawerGroups.removeAllViews()
         drawerGroupButtons.clear()
         for (name in listOf<String?>(null) + loaded.groups.filter { it.channels.isNotEmpty() }.map { it.name }) {
-            val button = Theme.navPill(ctx, name ?: Copy.Live.ALL_GROUPS).apply {
+            val button = CinemaTheme.navPill(ctx, name ?: Copy.Live.ALL_GROUPS).apply {
                 gravity = Gravity.START or Gravity.CENTER_VERTICAL
                 maxLines = 1
                 setOnFocusChangeListener { _, focused -> if (focused) filterDrawer(name) }
@@ -533,7 +533,7 @@ class LivePlayerScreen(
                 }
             }
             drawerGroupButtons[name] = button
-            drawerGroups.addView(button, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Theme.dp(ctx, 5) })
+            drawerGroups.addView(button, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = CinemaTheme.dp(ctx, 5) })
         }
         filterDrawer(null)
     }
@@ -562,19 +562,19 @@ class LivePlayerScreen(
     }
 
     private fun drawerRow(): TextView = TextView(ctx).apply {
-        Theme.applyTypeface(this)
-        setTextSize(TypedValue.COMPLEX_UNIT_PX, 14f * Theme.unit(ctx))
+        CinemaTheme.applyTypeface(this)
+        setTextSize(TypedValue.COMPLEX_UNIT_PX, 14f * CinemaTheme.unit(ctx))
         maxLines = 1
         ellipsize = android.text.TextUtils.TruncateAt.END
         isFocusable = true
         isFocusableInTouchMode = true
         isClickable = true
-        setPadding(Theme.dp(ctx, 14), Theme.dp(ctx, 11), Theme.dp(ctx, 14), Theme.dp(ctx, 11))
-        background = Theme.focusBox(ctx, Theme.INK_900, Theme.FILL_2, Theme.LINE, Theme.BAMBOO_400, radiusDp = 10)
+        setPadding(CinemaTheme.dp(ctx, 14), CinemaTheme.dp(ctx, 11), CinemaTheme.dp(ctx, 14), CinemaTheme.dp(ctx, 11))
+        background = CinemaTheme.focusBox(ctx, CinemaTheme.INK_900, CinemaTheme.FILL_2, CinemaTheme.LINE, CinemaTheme.BAMBOO_400, radiusDp = 10)
         setTextColor(
             android.content.res.ColorStateList(
                 arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf(android.R.attr.state_selected), intArrayOf()),
-                intArrayOf(Theme.PAPER_50, Theme.BAMBOO_400, Theme.PAPER_100),
+                intArrayOf(CinemaTheme.PAPER_50, CinemaTheme.BAMBOO_400, CinemaTheme.PAPER_100),
             )
         )
         layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -595,8 +595,8 @@ class LivePlayerScreen(
         drawerPanel.animate().cancel()
         val motion = TvMotion.enabled(ctx)
         drawerPanel.alpha = if (motion) 0.9f else 1f
-        drawerPanel.translationX = if (motion) -Theme.dp(ctx, 18).toFloat() else 0f
-        if (motion) drawerPanel.animate().alpha(1f).translationX(0f).setDuration(120L).setInterpolator(Theme.decelerate).start()
+        drawerPanel.translationX = if (motion) -CinemaTheme.dp(ctx, 18).toFloat() else 0f
+        if (motion) drawerPanel.animate().alpha(1f).translationX(0f).setDuration(120L).setInterpolator(CinemaTheme.decelerate).start()
         drawerGrid.requestFocus()
     }
 
@@ -623,8 +623,8 @@ class LivePlayerScreen(
         topShade.visibility = vis
         bottomShade.visibility = vis
         if (value) {
-            Theme.reveal(topShade, -Theme.dp(ctx, 4))
-            Theme.reveal(bottomShade, Theme.dp(ctx, 4))
+            CinemaTheme.reveal(topShade, -CinemaTheme.dp(ctx, 4))
+            CinemaTheme.reveal(bottomShade, CinemaTheme.dp(ctx, 4))
             scheduleIdleHide()
         } else {
             idleJob?.cancel()

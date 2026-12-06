@@ -29,11 +29,12 @@ class ChannelScreen(ctx: Context, nav: Navigator, val type: MediaType, restoredP
 
     private val root = FrameLayout(ctx)
     private val page = Theme.headerFirstColumn(ctx).apply {
+        setBackgroundColor(android.graphics.Color.TRANSPARENT)
         clipChildren = true
     }
     private val headerWrap = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
-        setBackgroundColor(Theme.INK_950)
+        setBackgroundColor(Theme.surfaceTint(125))
         clipChildren = false
         clipToPadding = false
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -83,7 +84,8 @@ class ChannelScreen(ctx: Context, nav: Navigator, val type: MediaType, restoredP
     private var filterPanel: ChannelFilterPanel? = null
     private val gridAdapter = GridAdapter()
 
-    override val view: View get() = root
+    private val artworkSurface = FocusArtworkSurface(ctx, nav, root)
+    override val view: View get() = artworkSurface
 
     init {
         buildFilterBar()
@@ -160,6 +162,8 @@ class ChannelScreen(ctx: Context, nav: Navigator, val type: MediaType, restoredP
         loadJob?.cancel()
         scope.cancel()
     }
+
+    override fun allowsRailNavigation(): Boolean = filterPanel?.visibility != View.VISIBLE
 
     fun focusFilter(): Boolean = filterBtn.requestFocus()
 

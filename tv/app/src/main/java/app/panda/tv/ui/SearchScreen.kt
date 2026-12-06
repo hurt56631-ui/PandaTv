@@ -45,7 +45,7 @@ class SearchScreen(
     }
     private val headerWrap = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
-        setBackgroundColor(Theme.INK_950)
+        setBackgroundColor(Theme.surfaceTint(125))
         clipChildren = false
         clipToPadding = false
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -122,7 +122,8 @@ class SearchScreen(
     private val typeFilterAdapter = TypeFilterAdapter()
     private val resultAdapter = ResultAdapter()
 
-    override val view: View get() = root
+    private val artworkSurface = FocusArtworkSurface(ctx, nav, root)
+    override val view: View get() = artworkSurface
 
     override fun saveRoute() = super.saveRoute().apply {
         putString("query", input.text.toString().take(100))
@@ -158,6 +159,8 @@ class SearchScreen(
             hideIme()
         }
     }
+
+    override fun allowsRailNavigation(): Boolean = !keyboardShown && !editingKeypad
 
     override fun onShown() {
         if (displayedSearches != null && displayedSearches != nav.app.userStore.get().searches) {

@@ -85,7 +85,7 @@ class PlayerScreen(
 
     override val showTopBar: Boolean = false
 
-    private val m = Theme.metrics(ctx)
+    private val m = CinemaTheme.metrics(ctx)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val root = FrameLayout(ctx).apply {
         setBackgroundColor(Color.BLACK)
@@ -97,17 +97,17 @@ class PlayerScreen(
     }
     private val videoShutter = View(ctx).apply { setBackgroundColor(Color.BLACK) }
     private val centerSpinner = ProgressBar(ctx).apply {
-        indeterminateTintList = android.content.res.ColorStateList.valueOf(Theme.BAMBOO_400)
+        indeterminateTintList = android.content.res.ColorStateList.valueOf(CinemaTheme.BAMBOO_400)
         visibility = View.VISIBLE
     }
-    private val bufferingText = Theme.label(ctx, Copy.Player.PREPARING, sp = 15f, bold = true)
+    private val bufferingText = CinemaTheme.label(ctx, Copy.Player.PREPARING, sp = 15f, bold = true)
     private val bufferingCard = LinearLayout(ctx).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(Theme.dp(ctx, 16), Theme.dp(ctx, 8), Theme.dp(ctx, 16), Theme.dp(ctx, 8))
-        background = Theme.box(Theme.GLASS_STRONG, Theme.LINE_2, radiusDp = 999, ctx = ctx)
-        addView(centerSpinner, LinearLayout.LayoutParams(Theme.dp(ctx, 24), Theme.dp(ctx, 24)).apply {
-            rightMargin = Theme.dp(ctx, 10)
+        setPadding(CinemaTheme.dp(ctx, 16), CinemaTheme.dp(ctx, 8), CinemaTheme.dp(ctx, 16), CinemaTheme.dp(ctx, 8))
+        background = CinemaTheme.box(CinemaTheme.GLASS_STRONG, CinemaTheme.LINE_2, radiusDp = 999, ctx = ctx)
+        addView(centerSpinner, LinearLayout.LayoutParams(CinemaTheme.dp(ctx, 24), CinemaTheme.dp(ctx, 24)).apply {
+            rightMargin = CinemaTheme.dp(ctx, 10)
         })
         addView(bufferingText)
     }
@@ -115,27 +115,27 @@ class PlayerScreen(
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         visibility = View.GONE
-        setPadding(Theme.dp(ctx, 20), Theme.dp(ctx, 10), Theme.dp(ctx, 20), Theme.dp(ctx, 10))
-        background = Theme.box(Theme.GLASS_STRONG, Theme.LINE_2, radiusDp = 999, ctx = ctx)
+        setPadding(CinemaTheme.dp(ctx, 20), CinemaTheme.dp(ctx, 10), CinemaTheme.dp(ctx, 20), CinemaTheme.dp(ctx, 10))
+        background = CinemaTheme.box(CinemaTheme.GLASS_STRONG, CinemaTheme.LINE_2, radiusDp = 999, ctx = ctx)
     }
-    private val osdIcon = TvIconView(ctx, TvIcon.FORWARD, Theme.PAPER_100).apply {
-        val sz = Theme.dp(ctx, 18)
-        layoutParams = LinearLayout.LayoutParams(sz, sz).apply { rightMargin = Theme.dp(ctx, 8) }
+    private val osdIcon = TvIconView(ctx, TvIcon.FORWARD, CinemaTheme.PAPER_100).apply {
+        val sz = CinemaTheme.dp(ctx, 18)
+        layoutParams = LinearLayout.LayoutParams(sz, sz).apply { rightMargin = CinemaTheme.dp(ctx, 8) }
     }
-    private val osdTv = Theme.label(ctx, sp = 15f, color = Theme.PAPER_100, bold = true)
+    private val osdTv = CinemaTheme.label(ctx, sp = 15f, color = CinemaTheme.PAPER_100, bold = true)
 
     private val topShade = LinearLayout(ctx).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         clipChildren = false
         clipToPadding = false
-        setPadding(m.pageH, m.safeV + Theme.dp(ctx, 4), m.pageH, Theme.dp(ctx, 20))
+        setPadding(m.pageH, m.safeV + CinemaTheme.dp(ctx, 4), m.pageH, CinemaTheme.dp(ctx, 20))
         background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xE00E0D0B.toInt(), Color.TRANSPARENT))
     }
-    private val titleTv = Theme.label(ctx, sp = 20f, color = Theme.PAPER_100, bold = true, maxLines = 1)
-    private val epTv = Theme.label(ctx, sp = 13.5f, color = Theme.PAPER_70, maxLines = 1)
+    private val titleTv = CinemaTheme.label(ctx, sp = 20f, color = CinemaTheme.PAPER_100, bold = true, maxLines = 1)
+    private val epTv = CinemaTheme.label(ctx, sp = 13.5f, color = CinemaTheme.PAPER_70, maxLines = 1)
 
-    private val chaptersBtn = Theme.pillButton(ctx, "片头片尾", padH = 15, padV = 7, sp = 13.5f).apply { visibility = View.GONE }
+    private val chaptersBtn = CinemaTheme.pillButton(ctx, "片头片尾", padH = 15, padV = 7, sp = 13.5f).apply { visibility = View.GONE }
     private val chapterPrefs = ctx.getSharedPreferences("playback-chapters-v1", Context.MODE_PRIVATE)
     private val chapterHistory = ChapterHistory(
         read = { chapterPrefs.getString("observations", null) },
@@ -154,31 +154,31 @@ class PlayerScreen(
         orientation = LinearLayout.VERTICAL
         clipChildren = false
         clipToPadding = false
-        setPadding(m.pageH, Theme.dp(ctx, 20), m.pageH, m.safeV + Theme.dp(ctx, 3))
+        setPadding(m.pageH, CinemaTheme.dp(ctx, 20), m.pageH, m.safeV + CinemaTheme.dp(ctx, 3))
         background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(0xEB0E0D0B.toInt(), Color.TRANSPARENT))
     }
     private val seekBar = TvSeekBar(ctx)
-    private val timeTv = Theme.label(ctx, "00:00 / --:--", sp = 13.5f, color = Theme.PAPER_100).apply {
+    private val timeTv = CinemaTheme.label(ctx, "00:00 / --:--", sp = 13.5f, color = CinemaTheme.PAPER_100).apply {
         gravity = Gravity.CENTER
         fontFeatureSettings = "tnum"
-        setPadding(Theme.dp(ctx, 6), Theme.dp(ctx, 4), Theme.dp(ctx, 6), Theme.dp(ctx, 4))
-        background = Theme.box(Theme.GLASS_STRONG, Theme.LINE, radiusDp = 7, ctx = ctx)
+        setPadding(CinemaTheme.dp(ctx, 6), CinemaTheme.dp(ctx, 4), CinemaTheme.dp(ctx, 6), CinemaTheme.dp(ctx, 4))
+        background = CinemaTheme.box(CinemaTheme.GLASS_STRONG, CinemaTheme.LINE, radiusDp = 7, ctx = ctx)
     }
-    private val playPauseBtn = Theme.pillButton(ctx, Copy.Player.PAUSE, primary = true, icon = TvIcon.PAUSE, padH = 18, padV = 8, sp = 13.5f)
-    private val nextBtn = Theme.pillButton(ctx, Copy.Player.NEXT, icon = TvIcon.NEXT, padH = 16, padV = 8, sp = 13.5f)
-    private val episodesBtn = Theme.pillButton(ctx, Copy.Player.EPISODES, icon = TvIcon.EPISODES, padH = 16, padV = 8, sp = 13.5f)
-    private val lineBtn = Theme.pillButton(ctx, Copy.Extra.LINE, icon = TvIcon.LINE, padH = 16, padV = 8, sp = 13.5f, maxTextWidthDp = 152)
-    private val qualityBtn = Theme.pillButton(ctx, Copy.Player.QUALITY, icon = TvIcon.QUALITY, padH = 16, padV = 8, sp = 13.5f)
-    private val qualityBadgeTv = Theme.label(ctx, sp = 12f, color = Theme.BAMBOO_400, bold = true).apply {
+    private val playPauseBtn = CinemaTheme.pillButton(ctx, Copy.Player.PAUSE, primary = true, icon = TvIcon.PAUSE, padH = 18, padV = 8, sp = 13.5f)
+    private val nextBtn = CinemaTheme.pillButton(ctx, Copy.Player.NEXT, icon = TvIcon.NEXT, padH = 16, padV = 8, sp = 13.5f)
+    private val episodesBtn = CinemaTheme.pillButton(ctx, Copy.Player.EPISODES, icon = TvIcon.EPISODES, padH = 16, padV = 8, sp = 13.5f)
+    private val lineBtn = CinemaTheme.pillButton(ctx, Copy.Extra.LINE, icon = TvIcon.LINE, padH = 16, padV = 8, sp = 13.5f, maxTextWidthDp = 152)
+    private val qualityBtn = CinemaTheme.pillButton(ctx, Copy.Player.QUALITY, icon = TvIcon.QUALITY, padH = 16, padV = 8, sp = 13.5f)
+    private val qualityBadgeTv = CinemaTheme.label(ctx, sp = 12f, color = CinemaTheme.BAMBOO_400, bold = true).apply {
         visibility = View.GONE
-        setPadding(Theme.dp(ctx, 11), Theme.dp(ctx, 5), Theme.dp(ctx, 11), Theme.dp(ctx, 5))
-        background = Theme.box(Theme.FILL, Theme.LINE, radiusDp = 999, ctx = ctx)
+        setPadding(CinemaTheme.dp(ctx, 11), CinemaTheme.dp(ctx, 5), CinemaTheme.dp(ctx, 11), CinemaTheme.dp(ctx, 5))
+        background = CinemaTheme.box(CinemaTheme.FILL, CinemaTheme.LINE, radiusDp = 999, ctx = ctx)
     }
-    private val speedBtn = Theme.pillButton(ctx, Copy.Player.SPEED, icon = TvIcon.SPEED, padH = 16, padV = 8, sp = 13.5f)
+    private val speedBtn = CinemaTheme.pillButton(ctx, Copy.Player.SPEED, icon = TvIcon.SPEED, padH = 16, padV = 8, sp = 13.5f)
 
     private val panelScrim = View(ctx).apply {
         visibility = View.GONE
-        setBackgroundColor(Theme.SCRIM)
+        setBackgroundColor(CinemaTheme.SCRIM)
         setOnClickListener { closePanel() }
     }
     private val sidePanel = LinearLayout(ctx).apply {
@@ -186,14 +186,14 @@ class PlayerScreen(
         visibility = View.GONE
         clipChildren = false
         clipToPadding = false
-        background = Theme.box(Theme.INK_900, Theme.LINE, radiusDp = 0, strokeDp = 1, ctx = ctx)
-        setPadding(Theme.dp(ctx, 24), m.safeV + Theme.dp(ctx, 6), m.pageH, m.safeV)
+        background = CinemaTheme.box(CinemaTheme.INK_900, CinemaTheme.LINE, radiusDp = 0, strokeDp = 1, ctx = ctx)
+        setPadding(CinemaTheme.dp(ctx, 24), m.safeV + CinemaTheme.dp(ctx, 6), m.pageH, m.safeV)
     }
-    private val sideTitleTv = Theme.label(ctx, sp = 18f, color = Theme.PAPER_100, bold = true)
-    private val sideGrid = Theme.verticalGrid(ctx, sidePanel).apply {
+    private val sideTitleTv = CinemaTheme.label(ctx, sp = 18f, color = CinemaTheme.PAPER_100, bold = true)
+    private val sideGrid = CinemaTheme.verticalGrid(ctx, sidePanel).apply {
         setNumColumns(1)
-        setVerticalSpacing(Theme.dp(ctx, 12))
-        setPadding(Theme.dp(ctx, 4), Theme.dp(ctx, 8), Theme.dp(ctx, 4), Theme.dp(ctx, 12))
+        setVerticalSpacing(CinemaTheme.dp(ctx, 12))
+        setPadding(CinemaTheme.dp(ctx, 4), CinemaTheme.dp(ctx, 8), CinemaTheme.dp(ctx, 4), CinemaTheme.dp(ctx, 12))
         clipToPadding = false
         clipChildren = false
         setOnKeyInterceptListener { event ->
@@ -210,13 +210,13 @@ class PlayerScreen(
         visibility = View.GONE
         clipChildren = false
         clipToPadding = false
-        setPadding(Theme.dp(ctx, 20), Theme.dp(ctx, 16), Theme.dp(ctx, 20), Theme.dp(ctx, 16))
-        background = Theme.box(Theme.GLASS_STRONG, Theme.LINE_2, radiusDp = 16, ctx = ctx)
+        setPadding(CinemaTheme.dp(ctx, 20), CinemaTheme.dp(ctx, 16), CinemaTheme.dp(ctx, 20), CinemaTheme.dp(ctx, 16))
+        background = CinemaTheme.box(CinemaTheme.GLASS_STRONG, CinemaTheme.LINE_2, radiusDp = 16, ctx = ctx)
     }
-    private val upNextLabelTv = Theme.label(ctx, sp = 12f, color = Theme.BAMBOO_400, bold = true)
-    private val upNextTitleTv = Theme.label(ctx, sp = 15f, color = Theme.PAPER_100, bold = true, maxLines = 1)
-    private val upNextPlayBtn = Theme.pillButton(ctx, Copy.Player.PLAY_NOW, primary = true, padH = 14, padV = 6, sp = 12.5f)
-    private val upNextCancelBtn = Theme.pillButton(ctx, Copy.Action.CANCEL, padH = 14, padV = 6, sp = 12.5f)
+    private val upNextLabelTv = CinemaTheme.label(ctx, sp = 12f, color = CinemaTheme.BAMBOO_400, bold = true)
+    private val upNextTitleTv = CinemaTheme.label(ctx, sp = 15f, color = CinemaTheme.PAPER_100, bold = true, maxLines = 1)
+    private val upNextPlayBtn = CinemaTheme.pillButton(ctx, Copy.Player.PLAY_NOW, primary = true, padH = 14, padV = 6, sp = 12.5f)
+    private val upNextCancelBtn = CinemaTheme.pillButton(ctx, Copy.Action.CANCEL, padH = 14, padV = 6, sp = 12.5f)
 
     private val errorBox = FrameLayout(ctx).apply {
         visibility = View.GONE
@@ -460,13 +460,13 @@ class PlayerScreen(
         osdBox.addView(osdIcon)
         osdBox.addView(osdTv)
         root.addView(osdBox, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
-            topMargin = m.safeV + Theme.dp(ctx, 64)
+            topMargin = m.safeV + CinemaTheme.dp(ctx, 64)
         })
 
         // Top shade
-        topShade.addView(Theme.pillButton(ctx, Copy.Action.BACK, icon = TvIcon.BACK, padH = 15, padV = 7, sp = 13.5f).apply {
+        topShade.addView(CinemaTheme.pillButton(ctx, Copy.Action.BACK, icon = TvIcon.BACK, padH = 15, padV = 7, sp = 13.5f).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                rightMargin = Theme.dp(ctx, 18)
+                rightMargin = CinemaTheme.dp(ctx, 18)
             }
             setOnClickListener {
                 saveHistory()
@@ -477,7 +477,7 @@ class PlayerScreen(
         heading.addView(titleTv)
         heading.addView(epTv.apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = Theme.dp(ctx, 2)
+                topMargin = CinemaTheme.dp(ctx, 2)
             }
         })
         topShade.addView(heading, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -489,8 +489,8 @@ class PlayerScreen(
         upNextBox.addView(upNextLabelTv)
         upNextBox.addView(upNextTitleTv.apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = Theme.dp(ctx, 4)
-                bottomMargin = Theme.dp(ctx, 12)
+                topMargin = CinemaTheme.dp(ctx, 4)
+                bottomMargin = CinemaTheme.dp(ctx, 12)
             }
         })
         val upBtns = LinearLayout(ctx).apply {
@@ -499,7 +499,7 @@ class PlayerScreen(
         }
         upNextPlayBtn.apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                rightMargin = Theme.dp(ctx, 10)
+                rightMargin = CinemaTheme.dp(ctx, 10)
             }
             setOnClickListener { advanceToNext() }
         }
@@ -510,8 +510,8 @@ class PlayerScreen(
         upBtns.addView(upNextPlayBtn)
         upBtns.addView(upNextCancelBtn)
         upNextBox.addView(upBtns)
-        root.addView(upNextBox, FrameLayout.LayoutParams(Theme.dp(ctx, 296), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply {
-            setMargins(0, 0, m.pageH, Theme.dp(ctx, 134))
+        root.addView(upNextBox, FrameLayout.LayoutParams(CinemaTheme.dp(ctx, 296), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply {
+            setMargins(0, 0, m.pageH, CinemaTheme.dp(ctx, 134))
         })
 
         // Bottom controls
@@ -564,13 +564,13 @@ class PlayerScreen(
         }
         val timelineRow = LinearLayout(ctx).apply {
             gravity = Gravity.CENTER_VERTICAL
-            addView(seekBar, LinearLayout.LayoutParams(0, Theme.dp(ctx, 36), 1f))
-            addView(timeTv, LinearLayout.LayoutParams(Theme.dp(ctx, 149), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                leftMargin = Theme.dp(ctx, 10)
+            addView(seekBar, LinearLayout.LayoutParams(0, CinemaTheme.dp(ctx, 36), 1f))
+            addView(timeTv, LinearLayout.LayoutParams(CinemaTheme.dp(ctx, 149), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                leftMargin = CinemaTheme.dp(ctx, 10)
             })
         }
         bottomShade.addView(timelineRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            bottomMargin = Theme.dp(ctx, 9)
+            bottomMargin = CinemaTheme.dp(ctx, 9)
         })
 
         val barRow = LinearLayout(ctx).apply {
@@ -588,7 +588,7 @@ class PlayerScreen(
 
         fun addControl(v: View) {
             v.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                rightMargin = Theme.dp(ctx, 12)
+                rightMargin = CinemaTheme.dp(ctx, 12)
             }
             barRow.addView(v)
         }
@@ -607,7 +607,7 @@ class PlayerScreen(
         // Side panel
         sidePanel.addView(sideTitleTv.apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = Theme.dp(ctx, 14)
+                bottomMargin = CinemaTheme.dp(ctx, 14)
             }
         })
         val sideListClip = FrameLayout(ctx).apply {
@@ -617,7 +617,7 @@ class PlayerScreen(
         sideListClip.addView(sideGrid, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         sidePanel.addView(sideListClip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         root.addView(panelScrim, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        root.addView(sidePanel, FrameLayout.LayoutParams(Theme.dp(ctx, 356), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END))
+        root.addView(sidePanel, FrameLayout.LayoutParams(CinemaTheme.dp(ctx, 356), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END))
 
         root.addView(errorBox, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         surfaceView.setOnClickListener { if (errorBox.visibility != View.VISIBLE) setOverlayVisible(!overlayVisible) }
@@ -1115,15 +1115,15 @@ class PlayerScreen(
         bottomShade.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
         errorBox.removeAllViews()
         val msg = Copy.errorText(t)
-        val box = Theme.emptyOrErrorBox(ctx, msg, Copy.Action.RETRY, focusRetry = true) {
+        val box = CinemaTheme.emptyOrErrorBox(ctx, msg, Copy.Action.RETRY, focusRetry = true) {
             failedCandidates.clear()
             switchEvents.clear()
             loadAndStart(retry = true, fromSource = null, userRetry = true)
         }
-        box.addView(Theme.pillButton(ctx, Copy.Action.BACK, icon = TvIcon.BACK).apply {
+        box.addView(CinemaTheme.pillButton(ctx, Copy.Action.BACK, icon = TvIcon.BACK).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
-                topMargin = Theme.dp(ctx, 12)
+                topMargin = CinemaTheme.dp(ctx, 12)
             }
             setOnClickListener { nav.back() }
         })
@@ -1674,8 +1674,8 @@ class PlayerScreen(
         sidePanel.animate().cancel()
         val motion = TvMotion.enabled(ctx)
         sidePanel.alpha = if (motion) 0.85f else 1f
-        sidePanel.translationX = if (motion) Theme.dp(ctx, 14).toFloat() else 0f
-        if (motion) sidePanel.animate().alpha(1f).translationX(0f).setDuration(135L).setInterpolator(Theme.decelerate).start()
+        sidePanel.translationX = if (motion) CinemaTheme.dp(ctx, 14).toFloat() else 0f
+        if (motion) sidePanel.animate().alpha(1f).translationX(0f).setDuration(135L).setInterpolator(CinemaTheme.decelerate).start()
         refreshTimelineUi()
         sideGrid.selectedPosition = selected.coerceAtLeast(0)
         sideGrid.requestFocus()
@@ -1729,18 +1729,18 @@ class PlayerScreen(
     }
 
     private fun panelRowView(): TextView = TextView(ctx).apply {
-        Theme.applyTypeface(this)
-        setTextSize(TypedValue.COMPLEX_UNIT_PX, 14f * Theme.unit(ctx))
+        CinemaTheme.applyTypeface(this)
+        setTextSize(TypedValue.COMPLEX_UNIT_PX, 14f * CinemaTheme.unit(ctx))
         maxLines = 1
         ellipsize = android.text.TextUtils.TruncateAt.END
         isFocusable = true
         isFocusableInTouchMode = true
         isClickable = true
-        setPadding(Theme.dp(ctx, 16), Theme.dp(ctx, 12), Theme.dp(ctx, 16), Theme.dp(ctx, 12))
-        background = Theme.focusBox(ctx, Theme.INK_900, Theme.FILL_2, Theme.LINE, Theme.BAMBOO_400, radiusDp = 10)
+        setPadding(CinemaTheme.dp(ctx, 16), CinemaTheme.dp(ctx, 12), CinemaTheme.dp(ctx, 16), CinemaTheme.dp(ctx, 12))
+        background = CinemaTheme.focusBox(ctx, CinemaTheme.INK_900, CinemaTheme.FILL_2, CinemaTheme.LINE, CinemaTheme.BAMBOO_400, radiusDp = 10)
         setTextColor(android.content.res.ColorStateList(
             arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf(android.R.attr.state_selected), intArrayOf()),
-            intArrayOf(Theme.PAPER_50, Theme.BAMBOO_400, Theme.PAPER_100),
+            intArrayOf(CinemaTheme.PAPER_50, CinemaTheme.BAMBOO_400, CinemaTheme.PAPER_100),
         ))
         layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
     }
@@ -1766,8 +1766,8 @@ class PlayerScreen(
         refreshTimelineUi()
         if (visible) {
             if (!wasVisible) {
-                Theme.reveal(topShade, -Theme.dp(ctx, 4))
-                Theme.reveal(bottomShade, Theme.dp(ctx, 4))
+                CinemaTheme.reveal(topShade, -CinemaTheme.dp(ctx, 4))
+                CinemaTheme.reveal(bottomShade, CinemaTheme.dp(ctx, 4))
             }
             focusTarget?.let { target ->
                 target.post {

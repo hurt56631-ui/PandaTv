@@ -208,25 +208,22 @@ object Normalize {
         return PrincipalCredits(people, cast)
     }
 
-    fun landscapePhoto(value: Any?): String? {
-        var bestUrl: String? = null
-        var bestFit = Double.NEGATIVE_INFINITY
-        for (p in requiredArray(value, "photos")) {
+    fun landscapePhoto(value: Any?): String? = landscapePhotos(value, minWidth = 600).firstOrNull()
+
+    fun landscapePhotos(value: Any?, minWidth: Int = 1280, limit: Int = 5): List<String> {
+        return requiredArray(value, "photos").mapNotNull { p ->
             val im = Json.row(Json.row(p)["image"])
-            if (im["is_animated"] == true) continue
+            if (im["is_animated"] == true) return@mapNotNull null
             val large = Json.row(im["large"])
-            val width = Json.positive(large["width"]) ?: continue
-            val height = Json.positive(large["height"]) ?: continue
-            val url = imageUrl(large["url"]) ?: continue
+            val width = Json.positive(large["width"]) ?: return@mapNotNull null
+            val height = Json.positive(large["height"]) ?: return@mapNotNull null
+            val url = imageUrl(large["url"]) ?: return@mapNotNull null
             val ratio = width / height
-            if (width < 600.0 || ratio < 1.3 || ratio > 2.8) continue
+            if (width < minWidth || ratio < 1.3 || ratio > 2.8 ||
+                (minWidth >= 1280 && (height < 720 || ratio !in 1.5..2.4))) return@mapNotNull null
             val fit = min(width, 1920.0) - abs(ratio - 16.0 / 9.0) * 200.0
-            if (fit > bestFit) {
-                bestFit = fit
-                bestUrl = url
-            }
-        }
-        return bestUrl
+            url to fit
+        }.sortedByDescending { it.second }.map { it.first }.distinct().take(limit.coerceIn(1, 8))
     }
 
     private fun strings(value: Any?): List<String> =

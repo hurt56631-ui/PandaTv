@@ -44,10 +44,12 @@ class HomeAndUpdatesTest {
             homeSource(gate).home { update -> snapshots.add(update.shelves.map { it.id }); gate.complete(Unit) }
         }
         val finalIds = feed.shelves.map { it.id }
-        assertEquals(setOf("continue","hot-tv","new-movie","rank","variety","anime","doc"), finalIds.toSet())
+        assertEquals(setOf("continue","hot-movies","hot-tv","new-movie","rank","variety","anime","doc"), finalIds.toSet())
         assertTrue(snapshots.first().size < finalIds.size)
         assertTrue(snapshots.zipWithNext().all { (a,b) -> b.containsAll(a) })
         assertEquals(finalIds, snapshots.last())
+        // A short upstream ranking is still usable; never pad with fabricated films.
+        assertEquals(1, feed.hero.size)
     }
 
     @Test fun coldHomeKeepsUsableSectionsWhenOnePrimaryFeedFails() = runBlocking {
@@ -67,7 +69,9 @@ class HomeAndUpdatesTest {
                 "photos" to listOf("https://img1.doubanio.com/view/tv-still-$i.jpg"),
             )
         }
-        val movieRows = (0 until 3).map { i ->
+        // Distinct fixtures for the realtime movie chart and the latest releases:
+        // Home now showcases the former exclusively rather than mixing TV and new releases.
+        val movieRows = (0 until 14).map { i ->
             mapOf(
                 "id" to (200 + i).toString(),
                 "title" to "电影$i",
@@ -76,11 +80,20 @@ class HomeAndUpdatesTest {
                 "cover_url" to "https://img1.doubanio.com/view/mv-$i.jpg",
             )
         }
+        val latestRows = (0 until 3).map { i ->
+            mapOf(
+                "id" to (300 + i).toString(),
+                "title" to "新片$i",
+                "type" to "movie",
+                "genres" to listOf("剧情"),
+                "cover_url" to "https://img1.doubanio.com/view/latest-$i.jpg",
+            )
+        }
         val source = DoubanDataSource(
             fetcher = MetadataFetcher { raw, _ ->
                 val url = URLDecoder.decode(raw, "UTF-8")
                 when {
-                    url.contains("movie/200/photos") -> HttpReply(
+                    url.contains("movie/200/photos") || url.contains("movie/209/photos") -> HttpReply(
                         200,
                         Json.stringify(
                             mapOf(
@@ -88,7 +101,7 @@ class HomeAndUpdatesTest {
                                     mapOf(
                                         "image" to mapOf(
                                             "large" to mapOf(
-                                                "url" to "https://img1.doubanio.com/view/mv-200-wide.jpg",
+                                                "url" to "https://img1.doubanio.com/view/mv-${if (url.contains("movie/209/photos")) 209 else 200}-wide.jpg",
                                                 "width" to 1920,
                                                 "height" to 1080,
                                             )
@@ -98,9 +111,13 @@ class HomeAndUpdatesTest {
                             )
                         ),
                     )
+                    url.contains("subject_collection/movie_real_time_hotest/") -> HttpReply(
+                        200,
+                        Json.stringify(mapOf("subject_collection_items" to movieRows, "total" to movieRows.size, "count" to movieRows.size)),
+                    )
                     url.contains("subject_collection/movie_latest/") -> HttpReply(
                         200,
-                        Json.stringify(mapOf("subject_collection_items" to movieRows, "total" to 20, "count" to 20)),
+                        Json.stringify(mapOf("subject_collection_items" to latestRows, "total" to 20, "count" to 20)),
                     )
                     url.contains("subject_collection/") -> HttpReply(
                         200,
@@ -117,9 +134,19 @@ class HomeAndUpdatesTest {
         )
         val feed = source.home()
         assertTrue(feed.shelves.any { it.id == "hot-tv" })
-        assertTrue(feed.hero.size >= 4)
+        // Spotlight is the ten highest-ranked eligible movies, shuffled once per day.
+        // Compare membership independently of the daily presentation order.
+        assertEquals(10, feed.hero.size)
+        assertEquals((200..209).map { "db-$it" }.toSet(), feed.hero.map { it.id }.toSet())
+        assertEquals(feed.hero.map { it.id }, source.home().hero.map { it.id })
+        assertTrue(feed.hero.all { it.type == app.panda.tv.model.MediaType.MOVIE })
         val heroMovie = feed.hero.firstOrNull { it.id == "db-200" }
         assertEquals("https://img1.doubanio.com/view/mv-200-wide.jpg", heroMovie?.backdrop)
+        assertEquals("https://img1.doubanio.com/view/mv-209-wide.jpg", feed.hero.firstOrNull { it.id == "db-209" }?.backdrop)
+        val hot = feed.shelves.filterIsInstance<app.panda.tv.model.Shelf.RowShelf>().single { it.id == "hot-movies" }
+        assertEquals((200..213).map { "db-$it" }, hot.items.map { it.id })
+        val latest = feed.shelves.filterIsInstance<app.panda.tv.model.Shelf.RowShelf>().single { it.id == "new-movie" }
+        assertEquals((300..302).map { "db-$it" }, latest.items.map { it.id })
     }
 
     @Test fun secondaryChannelRetriesPatientTimeoutKeepsPartialPageAndFallsBackToCollection() = runBlocking {
