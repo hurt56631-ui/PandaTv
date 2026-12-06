@@ -122,7 +122,10 @@ class DetailScreen(ctx: Context, nav: Navigator, private val id: String, saved: 
                             text = merged.cast?.takeIf { it.isNotEmpty() }?.let { "${Copy.Detail.STARRING}：${it.joinToString(" / ") { person -> person.name }}" }.orEmpty()
                             visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
                         }
-                        backdropView?.let { nav.app.images.load(it, merged.backdrop ?: merged.poster, 1280, 720) }
+                        backdropView?.let {
+                            it.imageAlpha = if (merged.backdrop.isNullOrBlank()) 95 else 200
+                            nav.app.images.load(it, merged.backdrop ?: merged.poster, 1280, 720)
+                        }
                         // Keep any currently focused cast control alive until focus leaves it.
                         while (peopleHolder?.hasFocus() == true) delay(100L)
                         if (!destroyed) peopleHolder?.apply {
@@ -263,7 +266,7 @@ class DetailScreen(ctx: Context, nav: Navigator, private val id: String, saved: 
         }
         val bg = FixedSizeImageView(ctx).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
-            imageAlpha = 95
+            imageAlpha = if (item.backdrop.isNullOrBlank()) 95 else 200
         }
         backdropView = bg
         nav.app.images.load(bg, item.backdrop ?: item.poster, 1280, 720)
@@ -271,10 +274,16 @@ class DetailScreen(ctx: Context, nav: Navigator, private val id: String, saved: 
         val scrim = View(ctx).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Theme.surfaceTint(89), Theme.surfaceTint(212), Theme.INK_950),
+                intArrayOf(Theme.surfaceTint(45), Theme.surfaceTint(145), Theme.INK_950),
             )
         }
         backdropFrame.addView(scrim, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        // Details are aligned to the right of the poster: keep that text readable
+        // while allowing the original horizontal artwork to remain visible.
+        backdropFrame.addView(View(ctx).apply {
+            background = GradientDrawable(GradientDrawable.Orientation.RIGHT_LEFT,
+                intArrayOf(Theme.surfaceTint(222), Theme.surfaceTint(180), Theme.surfaceTint(20)))
+        }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         topBox.addView(backdropFrame, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Theme.dp(ctx, 376)))
 
         val heroContent = LinearLayout(ctx).apply {
