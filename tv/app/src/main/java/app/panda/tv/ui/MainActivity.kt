@@ -444,8 +444,7 @@ class MainActivity : Activity(), Navigator {
             lp.topMargin = margin
             contentFrame.layoutParams = lp
         }
-        if (screen is HomeScreen) setHomeHeroVisible(screen.heroAtTop())
-        else setChromeFloating(false)
+        setChromeFloating(screen is HomeScreen)
         for ((k, v) in navPills) {
             v.isSelected = (k == screen.activeTab)
         }
@@ -457,12 +456,12 @@ class MainActivity : Activity(), Navigator {
         if (floatingChrome == floating) return
         floatingChrome = floating
         topBarWrap.setBackgroundColor(if (floating) android.graphics.Color.TRANSPARENT else Theme.INK_950)
-        navDock.background = Theme.box(if (floating) Theme.surfaceTint(185) else Theme.INK_900,
+        navDock.background = Theme.box(if (floating) Theme.surfaceTint(211) else Theme.INK_900,
             Theme.LINE, radiusDp = 999, ctx = this)
     }
 
     override fun setHomeHeroVisible(visible: Boolean) {
-        if (stack.lastOrNull() is HomeScreen) setChromeFloating(visible)
+        if (stack.lastOrNull() is HomeScreen) setChromeFloating(true)
     }
 
     override fun openHome() {
