@@ -139,6 +139,18 @@ class SettingsScreen(ctx: Context, nav: Navigator) : Screen(ctx, nav) {
         })
 
         col.addView(sectionLabel("自定义线路与网盘"))
+        val cloudRoutes = SwitchView(ctx, nav.app.tvBox.cloudRoutesEnabled())
+        col.addView(rowShell("允许网盘播放线路", trailing = cloudRoutes) {
+            val next = !nav.app.tvBox.cloudRoutesEnabled()
+            nav.app.tvBox.setCloudRoutesEnabled(next)
+            cloudRoutes.setChecked(next)
+        })
+        val magnetRoutes = SwitchView(ctx, nav.app.tvBox.magnetRoutesEnabled())
+        col.addView(rowShell("允许磁力播放线路", trailing = magnetRoutes) {
+            val next = !nav.app.tvBox.magnetRoutesEnabled()
+            nav.app.tvBox.setMagnetRoutesEnabled(next)
+            magnetRoutes.setChecked(next)
+        })
         tvBoxValueTv = Theme.label(ctx, "未配置", sp = 14f, color = Theme.BAMBOO_400, bold = true, maxLines = 1)
         col.addView(rowShell("TVBox 自定义线路 / 同 WiFi 扫码推送", trailing = tvBoxValueTv) {
             nav.openTvBoxConfig()
