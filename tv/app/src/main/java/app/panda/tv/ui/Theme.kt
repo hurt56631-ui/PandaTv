@@ -212,6 +212,44 @@ open class TvTheme {
         }
     }
 
+    /** Simple single-layer cinema action: no circle inside another shape. */
+    fun cinemaPlayButton(ctx: Context, text: String): LinearLayout {
+        val ink = Color.rgb(22, 22, 22)
+        return LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            isFocusable = true
+            isFocusableInTouchMode = true
+            isClickable = true
+            minimumHeight = dp(ctx, 42)
+            setPadding(dp(ctx, 20), dp(ctx, 9), dp(ctx, 22), dp(ctx, 9))
+            background = focusBox(ctx, 0xE6FFFFFF.toInt(), Color.WHITE,
+                normalStroke = 0, focusedStroke = 0xFFB0B0B0.toInt(),
+                radiusDp = 9, focusedStrokeDp = 2)
+            addView(TvIconView(ctx, TvIcon.PLAY, ink), LinearLayout.LayoutParams(dp(ctx, 19), dp(ctx, 19)).apply {
+                rightMargin = dp(ctx, 11)
+            })
+            addView(label(ctx, text, sp = 15f, color = ink, bold = true))
+            focusScale(this, 1.045f)
+        }
+    }
+
+    /** Contrast outline is deliberately confined to artwork-facing text. */
+    fun artworkLabel(ctx: Context, text: String = "", sp: Float = 14f,
+        bold: Boolean = false, maxLines: Int = 1): TextView {
+        val ink = if (Theme.isLight) Color.rgb(15, 15, 15) else Color.WHITE
+        return TextView(ctx).apply {
+            setShadowLayer((if (sp >= 24f) 1.5f else 1.0f) * unit(ctx), 0f, 0f,
+                if (Theme.isLight) Color.WHITE else Color.BLACK)
+            this.text = text
+            applyTypeface(this, bold)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, sp * unit(ctx))
+            setTextColor(ink)
+            this.maxLines = maxLines
+            ellipsize = TextUtils.TruncateAt.END
+        }
+    }
+
     fun pillButton(
         ctx: Context,
         text: String,
