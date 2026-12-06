@@ -133,9 +133,16 @@ class SettingsScreen(ctx: Context, nav: Navigator) : Screen(ctx, nav) {
         })
 
         col.addView(sectionLabel("外观"))
-        val appearanceValue = Theme.label(ctx, if (Theme.isLight) "浅色" else "深色", sp = 14f, color = Theme.PAPER_70, bold = true)
-        col.addView(rowShell("界面主题", trailing = appearanceValue) {
-            Theme.toggleAppearance(ctx)
+        val appearanceValue = Theme.label(ctx, Theme.appearance.label, sp = 14f, color = Theme.PAPER_70, bold = true)
+        col.addView(rowShell("界面风格", trailing = appearanceValue) {
+            val styles = Theme.Appearance.values()
+            android.app.AlertDialog.Builder(ctx)
+                .setTitle("选择界面风格")
+                .setSingleChoiceItems(styles.map { it.label }.toTypedArray(), Theme.appearance.ordinal) { dialog, which ->
+                    dialog.dismiss()
+                    Theme.selectAppearance(ctx, styles[which])
+                }
+                .setNegativeButton("取消", null).show()
         })
 
         col.addView(sectionLabel("高清海报增强"))
