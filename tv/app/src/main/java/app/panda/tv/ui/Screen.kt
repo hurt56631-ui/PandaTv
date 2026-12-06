@@ -131,5 +131,6 @@ abstract class Screen(val ctx: Context, val nav: Navigator) {
     open fun onHidden() {}
     open fun onDestroy() {}
     open fun onBackPressed(): Boolean = false
+    open fun allowsRailNavigation(): Boolean = true
     open fun dispatchRemoteKey(event: KeyEvent): Boolean = false
 }
