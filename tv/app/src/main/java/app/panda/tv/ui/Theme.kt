@@ -212,29 +212,28 @@ open class TvTheme {
         }
     }
 
-    /** One circle containing a play triangle, followed by text; no outer button shell. */
+    /** A single focusable white circle; no visible play label or outer shell. */
     fun cinemaPlayButton(ctx: Context, text: String): LinearLayout {
         val ink = Color.rgb(18, 18, 18)
+        val size = dp(ctx, 46)
         return LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            gravity = Gravity.CENTER
+            contentDescription = text
             isFocusable = true
             isFocusableInTouchMode = true
             isClickable = true
             clipChildren = false
             clipToPadding = false
-            val icon = TvIconView(ctx, TvIcon.PLAY, ink).apply {
-                setPadding(dp(ctx, 10), dp(ctx, 10), dp(ctx, 10), dp(ctx, 10))
-                background = box(Color.WHITE, radiusDp = 999, ctx = ctx)
-            }
-            addView(icon, LinearLayout.LayoutParams(dp(ctx, 43), dp(ctx, 43)).apply { rightMargin = dp(ctx, 12) })
-            val label = artworkLabel(ctx, text, sp = 15f, bold = true)
-            addView(label)
-            focusScale(this, 1.06f) { focused ->
-                icon.background = box(if (focused) Color.WHITE else 0xE8FFFFFF.toInt(),
+            minimumWidth = size
+            minimumHeight = size
+            background = box(0xE6FFFFFF.toInt(), radiusDp = 999, ctx = ctx)
+            val icon = TvIconView(ctx, TvIcon.PLAY, ink)
+            addView(icon, LinearLayout.LayoutParams(dp(ctx, 22), dp(ctx, 22)))
+            focusScale(this, 1.10f) { focused ->
+                background = box(if (focused) Color.WHITE else 0xE6FFFFFF.toInt(),
                     radiusDp = 999, ctx = ctx)
                 icon.setTint(ink)
-                label.alpha = if (focused) 1f else 0.92f
             }
         }
     }
@@ -695,10 +694,17 @@ object Theme : TvTheme() {
     }
 
     fun selectAppearance(ctx: Context, style: Appearance) {
-        val activity = ctx as? android.app.Activity ?: return
+        var owner: Context = ctx
+        while (owner is android.content.ContextWrapper && owner !is android.app.Activity) {
+            val base = owner.baseContext
+            if (base === owner) break
+            owner = base
+        }
+        val activity = owner as? android.app.Activity ?: return
         if (style == appearance) return
+        // Persist before recreating so every new screen observes the selected theme.
         activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString(STYLE, style.name).putBoolean(LIGHT, style == Appearance.LIGHT).apply()
+            .putString(STYLE, style.name).putBoolean(LIGHT, style == Appearance.LIGHT).commit()
         activity.recreate()
     }
 
@@ -716,7 +722,7 @@ object Theme : TvTheme() {
 
 
         val pageH: Int = (screenW * 0.053f).roundToInt().coerceAtLeast(Theme.dp(ctx, 32))
-        val innerW: Int = (screenW - Theme.railWidth(ctx) - pageH * 2).coerceAtLeast(Theme.dp(ctx, 480))
+        val innerW: Int = (screenW - pageH * 2).coerceAtLeast(Theme.dp(ctx, 480))
 
         val gridGapH: Int = Theme.dp(ctx, 16)
         val gridGapV: Int = Theme.dp(ctx, 22)
@@ -844,6 +850,8 @@ class MediaCardView(ctx: Context, private val wide: Boolean) : LinearLayout(ctx)
     private var boundApp: PandaTvApp? = null
     private var boundImageUrl: String? = null
     var onArtworkFocus: ((Boolean) -> Unit)? = null
+    var artworkItem: MediaItem? = null
+        private set
 
     init {
         orientation = LinearLayout.VERTICAL
@@ -940,7 +948,10 @@ class MediaCardView(ctx: Context, private val wide: Boolean) : LinearLayout(ctx)
 
     fun bind(app: PandaTvApp, item: MediaItem, subtitleOverride: String? = null, progressPct: Int? = null) {
         tag = item.id
+        artworkItem = item
         val url = if (wide) Rules.wideImage(item) else item.poster
+        image.scaleType = if (wide && item.backdrop.isNullOrBlank()) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_CROP
+        if (hasFocus()) post { FocusArtworkSurface.refreshAncestor(this) }
         boundApp = app
         boundImageUrl = url
         if (fallbackTv.text.toString() != item.title) fallbackTv.text = item.title
