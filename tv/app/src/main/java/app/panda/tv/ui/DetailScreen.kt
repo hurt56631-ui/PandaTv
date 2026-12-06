@@ -271,7 +271,7 @@ class DetailScreen(ctx: Context, nav: Navigator, private val id: String, saved: 
         val scrim = View(ctx).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(0x590E0D0B, 0xD40E0D0B.toInt(), Theme.INK_950),
+                intArrayOf(Theme.surfaceTint(89), Theme.surfaceTint(212), Theme.INK_950),
             )
         }
         backdropFrame.addView(scrim, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
