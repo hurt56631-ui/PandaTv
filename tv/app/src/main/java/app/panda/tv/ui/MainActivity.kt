@@ -69,6 +69,7 @@ class MainActivity : Activity(), Navigator {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         app = application as PandaTvApp
+        Theme.loadAppearance(this)
 
         rootLayout = FrameLayout(this).apply {
             setBackgroundColor(Theme.INK_950)
