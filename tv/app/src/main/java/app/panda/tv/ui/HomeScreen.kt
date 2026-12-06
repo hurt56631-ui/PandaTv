@@ -144,6 +144,8 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
     private var loadJob: Job? = null
     private var continueJob: Job? = null
     private var heroAutoJob: Job? = null
+    private var artworkJob: Job? = null
+    private var artworkGeneration = 0
     private var visible = false
     private var destroyed = false
     private var activeHeroHolder: HeroViewHolder? = null
@@ -160,12 +162,14 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
         updateHeroChrome()
         if (feed != null) refreshContinue()
         startHeroAutoCycle()
+        enhanceArtwork()
     }
 
     override fun onHidden() {
         if (visible) lastShelf = homeAdapter.keyAt(homeList.selectedPosition) ?: lastShelf
         visible = false
         heroAutoJob?.cancel()
+        artworkJob?.cancel()
         continueJob?.cancel()
     }
 
@@ -181,7 +185,7 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
         heroAutoJob?.cancel()
         heroAutoJob = scope.launch {
             while (!destroyed && visible) {
-                delay(1_000L)
+                delay(5_000L)
                 val holder = activeHeroHolder
                 if (visible && holder != null && holder.itemView.isAttachedToWindow &&
                     holder.itemView.hasWindowFocus() && !holder.itemView.hasFocus() && homeList.scrollState == RecyclerView.SCROLL_STATE_IDLE &&
@@ -286,6 +290,22 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
             if (visible && (firstMount || homeList.hasFocus())) nav.focusTopBar()
         }
         homeList.post { updateHeroChrome() }
+        enhanceArtwork()
+    }
+
+    private fun enhanceArtwork() {
+        if (!visible || destroyed || !nav.app.artwork.enabled()) return
+        val items = feed?.hero.orEmpty()
+        if (items.isEmpty()) return
+        artworkJob?.cancel()
+        val generation = ++artworkGeneration
+        artworkJob = scope.launch {
+            for (item in items) {
+                val url = nav.app.artwork.backdrop(item) ?: continue
+                if (generation != artworkGeneration || destroyed || !visible) return@launch
+                activeHeroHolder?.upgradeArtwork(item.id, url)
+            }
+        }
     }
 
     private fun syncBlocks() {
@@ -653,13 +673,13 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
                     readyImages.remove(id)
                 }
             }
-            val width = if (TvMotion.isConstrained(ctx)) 960 else if (m.screenW >= 1920) 1600 else 1280
+            val width = if (TvMotion.isConstrained(ctx)) 1280 else 1920
             val selected = currentItems.getOrNull(heroIndex)?.id
             currentItems.sortedBy { if (it.id == selected) 0 else 1 }.forEach { item ->
                 if (heroImages.containsKey(item.id)) return@forEach
                 val image = FixedSizeImageView(ctx).apply {
                     scaleType = ImageView.ScaleType.CENTER_CROP
-                    imageAlpha = if (item.backdrop.isNullOrBlank()) 150 else 255
+                    imageAlpha = if (item.backdrop.isNullOrBlank()) 210 else 255
                     visibility = View.INVISIBLE
                 }
                 heroImages[item.id] = image
@@ -676,11 +696,39 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
                 }
                 val ambient = item.backdrop.isNullOrBlank()
                 nav.app.images.load(image, Rules.wideImage(item),
-                    if (ambient) 96 else width, if (ambient) 96 else width * 9 / 16, priority = true) { ok ->
+                    width, width * 9 / 16, priority = true) { ok ->
                     if (!ok && !ambient && !item.poster.isNullOrBlank() && heroImages[item.id] === image) {
-                        image.imageAlpha = 150
-                        nav.app.images.load(image, item.poster, 96, 96, priority = true, onResult = ::ready)
+                        image.imageAlpha = 210
+                        nav.app.images.load(image, item.poster, 720, 1080, priority = true, onResult = ::ready)
                     } else ready(ok)
+                }
+            }
+        }
+
+        fun upgradeArtwork(id: String, url: String) {
+            val old = heroImages[id] ?: return
+            if (old.getTag(app.panda.tv.R.id.tag_image_key)?.toString()?.startsWith(url + "|") == true) return
+            val replacement = FixedSizeImageView(ctx).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                visibility = View.INVISIBLE
+            }
+            backdropLayer.addView(replacement, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            val width = if (TvMotion.isConstrained(ctx)) 1280 else 1920
+            nav.app.images.load(replacement, url, width, width * 9 / 16, priority = true) { ok ->
+                if (!ok || heroImages[id] !== old || destroyed) {
+                    nav.app.images.clear(replacement)
+                    backdropLayer.removeView(replacement)
+                } else {
+                    val wasVisible = visibleImage === old
+                    old.animate().cancel()
+                    nav.app.images.clear(old)
+                    backdropLayer.removeView(old)
+                    replacement.animate().cancel()
+                    replacement.alpha = 1f
+                    heroImages[id] = replacement
+                    readyImages.add(id)
+                    if (wasVisible) visibleImage = null
+                    if (heroId == id) showHeroImage(id, animate = false)
                 }
             }
         }
@@ -703,7 +751,7 @@ class HomeScreen(ctx: Context, nav: Navigator, saved: android.os.Bundle? = null)
             target.bringToFront()
             if (previous != null && animate && TvMotion.enabled(ctx)) {
                 target.alpha = 0f
-                target.animate().alpha(1f).setDuration(250L).setInterpolator(Theme.decelerate)
+                target.animate().alpha(1f).setDuration(300L).setInterpolator(Theme.decelerate)
                     .withEndAction { if (visibleImage === target) previous.visibility = View.INVISIBLE }
                     .start()
             } else {
