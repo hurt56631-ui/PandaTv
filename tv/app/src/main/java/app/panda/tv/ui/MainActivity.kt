@@ -34,7 +34,7 @@ class MainActivity : Activity(), Navigator {
         private set
 
     private lateinit var rootLayout: FrameLayout
-    private lateinit var mainCol: LinearLayout
+    private lateinit var mainCol: FrameLayout
     private lateinit var topBarWrap: LinearLayout
     private lateinit var contentFrame: FrameLayout
     private lateinit var toastView: TextView
@@ -74,18 +74,22 @@ class MainActivity : Activity(), Navigator {
         rootLayout = FrameLayout(this).apply {
             setBackgroundColor(Theme.INK_950)
         }
-        mainCol = Theme.headerFirstColumn(this).apply {
+        // The desktop shell overlays chrome on its scrolling viewport. Only Home
+        // bleeds underneath the bar; other screens reserve the normal header space.
+        mainCol = FrameLayout(this).apply {
             clipChildren = true
+            descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
         topBarWrap = buildTopBar()
         contentFrame = FrameLayout(this).apply {
             clipChildren = true
             clipToPadding = true
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
-        mainCol.addView(topBarWrap)
         mainCol.addView(contentFrame)
+        mainCol.addView(topBarWrap, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
         rootLayout.addView(mainCol)
 
         toastView = Theme.label(this, sp = 14f, color = Theme.PAPER_100, bold = true, maxLines = 2).apply {
@@ -327,6 +331,10 @@ class MainActivity : Activity(), Navigator {
                     if (event.action != KeyEvent.ACTION_DOWN || code != KeyEvent.KEYCODE_DPAD_DOWN ||
                         stack.size != 1 || screen?.activeTab != key
                     ) return@setOnKeyListener false
+                    if (screen is HomeScreen) {
+                        resumeRootContent = false
+                        return@setOnKeyListener screen.focusHeroFromBar()
+                    }
                     if (resumeRootContent) {
                         resumeRootContent = false
                         if (screen.restoreContentFocus()) return@setOnKeyListener true
@@ -405,7 +413,7 @@ class MainActivity : Activity(), Navigator {
             syncChrome(screen)
             screen.onShown()
             resumeRootContent = cached != null || screen.hasContentFocusMemory()
-            if (hadPrior) navPills[screen.activeTab]?.requestFocus()
+            if (hadPrior || screen is HomeScreen) navPills[screen.activeTab]?.requestFocus()
         } finally {
             rememberFocusChanges = true
         }
@@ -428,13 +436,40 @@ class MainActivity : Activity(), Navigator {
 
     private fun syncChrome(screen: Screen) {
         topBarWrap.visibility = if (screen.showTopBar) View.VISIBLE else View.GONE
+        val m = Theme.metrics(this)
+        val barHeight = Theme.dp(this, 64) + (m.safeV - Theme.dp(this, 11)).coerceAtLeast(0)
+        val margin = if (screen.showTopBar && screen !is HomeScreen) barHeight else 0
+        val lp = contentFrame.layoutParams as FrameLayout.LayoutParams
+        if (lp.topMargin != margin) {
+            lp.topMargin = margin
+            contentFrame.layoutParams = lp
+        }
+        if (screen is HomeScreen) setHomeHeroVisible(screen.heroAtTop())
+        else setChromeFloating(false)
         for ((k, v) in navPills) {
             v.isSelected = (k == screen.activeTab)
         }
     }
 
+    private var floatingChrome = false
+
+    private fun setChromeFloating(floating: Boolean) {
+        if (floatingChrome == floating) return
+        floatingChrome = floating
+        topBarWrap.setBackgroundColor(if (floating) android.graphics.Color.TRANSPARENT else Theme.INK_950)
+        navDock.background = Theme.box(if (floating) Theme.surfaceTint(185) else Theme.INK_900,
+            Theme.LINE, radiusDp = 999, ctx = this)
+    }
+
+    override fun setHomeHeroVisible(visible: Boolean) {
+        if (stack.lastOrNull() is HomeScreen) setChromeFloating(visible)
+    }
+
     override fun openHome() {
         replaceRoot("home") { HomeScreen(this, this) }
+        // Explicit Home navigation always returns to the featured artwork.
+        (stack.lastOrNull() as? HomeScreen)?.resetToHero()
+        resumeRootContent = false
     }
 
     override fun openChannel(type: MediaType) {
