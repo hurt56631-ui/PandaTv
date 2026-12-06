@@ -48,6 +48,8 @@ class HomeAndUpdatesTest {
         assertTrue(snapshots.first().size < finalIds.size)
         assertTrue(snapshots.zipWithNext().all { (a,b) -> b.containsAll(a) })
         assertEquals(finalIds, snapshots.last())
+        // A short upstream ranking is still usable; never pad with fabricated films.
+        assertEquals(1, feed.hero.size)
     }
 
     @Test fun coldHomeKeepsUsableSectionsWhenOnePrimaryFeedFails() = runBlocking {
@@ -69,7 +71,7 @@ class HomeAndUpdatesTest {
         }
         // Distinct fixtures for the realtime movie chart and the latest releases:
         // Home now showcases the former exclusively rather than mixing TV and new releases.
-        val movieRows = (0 until 6).map { i ->
+        val movieRows = (0 until 14).map { i ->
             mapOf(
                 "id" to (200 + i).toString(),
                 "title" to "电影$i",
@@ -91,7 +93,7 @@ class HomeAndUpdatesTest {
             fetcher = MetadataFetcher { raw, _ ->
                 val url = URLDecoder.decode(raw, "UTF-8")
                 when {
-                    url.contains("movie/200/photos") -> HttpReply(
+                    url.contains("movie/200/photos") || url.contains("movie/209/photos") -> HttpReply(
                         200,
                         Json.stringify(
                             mapOf(
@@ -99,7 +101,7 @@ class HomeAndUpdatesTest {
                                     mapOf(
                                         "image" to mapOf(
                                             "large" to mapOf(
-                                                "url" to "https://img1.doubanio.com/view/mv-200-wide.jpg",
+                                                "url" to "https://img1.doubanio.com/view/mv-${if (url.contains("movie/209/photos")) 209 else 200}-wide.jpg",
                                                 "width" to 1920,
                                                 "height" to 1080,
                                             )
@@ -132,12 +134,17 @@ class HomeAndUpdatesTest {
         )
         val feed = source.home()
         assertTrue(feed.shelves.any { it.id == "hot-tv" })
-        assertEquals((200..204).map { "db-$it" }, feed.hero.map { it.id })
+        // Spotlight is the ten highest-ranked eligible movies, shuffled once per day.
+        // Compare membership independently of the daily presentation order.
+        assertEquals(10, feed.hero.size)
+        assertEquals((200..209).map { "db-$it" }.toSet(), feed.hero.map { it.id }.toSet())
+        assertEquals(feed.hero.map { it.id }, source.home().hero.map { it.id })
         assertTrue(feed.hero.all { it.type == app.panda.tv.model.MediaType.MOVIE })
         val heroMovie = feed.hero.firstOrNull { it.id == "db-200" }
         assertEquals("https://img1.doubanio.com/view/mv-200-wide.jpg", heroMovie?.backdrop)
+        assertEquals("https://img1.doubanio.com/view/mv-209-wide.jpg", feed.hero.firstOrNull { it.id == "db-209" }?.backdrop)
         val hot = feed.shelves.filterIsInstance<app.panda.tv.model.Shelf.RowShelf>().single { it.id == "hot-movies" }
-        assertEquals((200..205).map { "db-$it" }, hot.items.map { it.id })
+        assertEquals((200..213).map { "db-$it" }, hot.items.map { it.id })
         val latest = feed.shelves.filterIsInstance<app.panda.tv.model.Shelf.RowShelf>().single { it.id == "new-movie" }
         assertEquals((300..302).map { "db-$it" }, latest.items.map { it.id })
     }
