@@ -212,25 +212,30 @@ open class TvTheme {
         }
     }
 
-    /** Simple single-layer cinema action: no circle inside another shape. */
+    /** One circle containing a play triangle, followed by text; no outer button shell. */
     fun cinemaPlayButton(ctx: Context, text: String): LinearLayout {
-        val ink = Color.rgb(22, 22, 22)
+        val ink = Color.rgb(18, 18, 18)
         return LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
+            gravity = Gravity.CENTER_VERTICAL
             isFocusable = true
             isFocusableInTouchMode = true
             isClickable = true
-            minimumHeight = dp(ctx, 42)
-            setPadding(dp(ctx, 20), dp(ctx, 9), dp(ctx, 22), dp(ctx, 9))
-            background = focusBox(ctx, 0xE6FFFFFF.toInt(), Color.WHITE,
-                normalStroke = 0, focusedStroke = 0xFFB0B0B0.toInt(),
-                radiusDp = 9, focusedStrokeDp = 2)
-            addView(TvIconView(ctx, TvIcon.PLAY, ink), LinearLayout.LayoutParams(dp(ctx, 19), dp(ctx, 19)).apply {
-                rightMargin = dp(ctx, 11)
-            })
-            addView(label(ctx, text, sp = 15f, color = ink, bold = true))
-            focusScale(this, 1.045f)
+            clipChildren = false
+            clipToPadding = false
+            val icon = TvIconView(ctx, TvIcon.PLAY, ink).apply {
+                setPadding(dp(ctx, 10), dp(ctx, 10), dp(ctx, 10), dp(ctx, 10))
+                background = box(Color.WHITE, radiusDp = 999, ctx = ctx)
+            }
+            addView(icon, LinearLayout.LayoutParams(dp(ctx, 43), dp(ctx, 43)).apply { rightMargin = dp(ctx, 12) })
+            val label = artworkLabel(ctx, text, sp = 15f, bold = true)
+            addView(label)
+            focusScale(this, 1.06f) { focused ->
+                icon.background = box(if (focused) Color.WHITE else 0xE8FFFFFF.toInt(),
+                    radiusDp = 999, ctx = ctx)
+                icon.setTint(ink)
+                label.alpha = if (focused) 1f else 0.92f
+            }
         }
     }
 
