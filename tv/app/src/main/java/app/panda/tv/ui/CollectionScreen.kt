@@ -21,7 +21,8 @@ class CollectionScreen(ctx: Context, nav: Navigator, private val spec: DoubanCol
     private var destroyed = false
     private val m = Theme.metrics(ctx)
     private val root = Theme.headerFirstColumn(ctx)
-    override val view: View get() = root
+    private val artworkSurface = FocusArtworkSurface(ctx, nav, root)
+    override val view: View get() = artworkSurface
     private val back = Theme.pillButton(ctx, "返回", icon = TvIcon.CHEVRON_LEFT)
     private val more = Theme.pillButton(ctx, "加载更多")
     private val status = Theme.label(ctx, "", sp = 13f, color = Theme.PAPER_70)
