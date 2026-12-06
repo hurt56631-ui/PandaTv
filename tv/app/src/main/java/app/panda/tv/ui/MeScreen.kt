@@ -45,10 +45,10 @@ class MeScreen(ctx: Context, nav: Navigator, initialTab: String? = null) : Scree
         Theme.bindGridHeaderNavigation(this, columns = 6, onReachEnd = ::onGridEnd) { favTabBtn }
     }
     private val historyGrid = Theme.verticalGrid(ctx, bodyBox).apply {
-        setHorizontalSpacing(m.wideGapH)
+        setHorizontalSpacing(m.gridGapH)
         setVerticalSpacing(m.gridGapV)
         setPadding(m.pageH, Theme.dp(ctx, 12), m.pageH, Theme.dp(ctx, 40))
-        Theme.bindGridHeaderNavigation(this, columns = 4, onReachEnd = ::onGridEnd) { histTabBtn }
+        Theme.bindGridHeaderNavigation(this, columns = 6, onReachEnd = ::onGridEnd) { histTabBtn }
     }
 
     private var tab = if (initialTab == "history") "history" else "favorites"
@@ -63,7 +63,7 @@ class MeScreen(ctx: Context, nav: Navigator, initialTab: String? = null) : Scree
     private var requestedIds: List<String>? = null
     private var requestedHistory: List<HistoryEntry>? = null
     private val favAdapter = EntryAdapter(wideCards = false)
-    private val histAdapter = EntryAdapter(wideCards = true)
+    private val histAdapter = EntryAdapter(wideCards = false)
     private val pageFooter = PosterPageFooter(ctx, posterGrid) { retryFailedOrPage() }
     private val records = LinkedHashMap<String, MediaItem>()
     private val failures = LinkedHashMap<String, LibraryFailure>()
