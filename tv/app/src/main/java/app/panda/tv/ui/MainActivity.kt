@@ -91,8 +91,9 @@ class MainActivity : Activity(), Navigator {
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
         mainCol.addView(contentFrame)
-        mainCol.addView(topBarWrap, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
+        mainCol.addView(topBarWrap, if (Theme.isArctic)
+            FrameLayout.LayoutParams(Theme.railWidth(this), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START)
+        else FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
         rootLayout.addView(mainCol)
 
         toastView = Theme.label(this, sp = 14f, color = Theme.PAPER_100, bold = true, maxLines = 2).apply {
@@ -290,24 +291,37 @@ class MainActivity : Activity(), Navigator {
 
     private fun buildTopBar(): LinearLayout {
         val m = Theme.metrics(this)
+        val rail = Theme.isArctic
+        val match = ViewGroup.LayoutParams.MATCH_PARENT
+        val wrapContent = ViewGroup.LayoutParams.WRAP_CONTENT
+        fun railItem(): LinearLayout.LayoutParams =
+            LinearLayout.LayoutParams(match, Theme.dp(this, 32)).apply { bottomMargin = Theme.dp(this@MainActivity, 2) }
         val wrap = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Theme.INK_950)
-            setPadding(0, (m.safeV - Theme.dp(this@MainActivity, 11)).coerceAtLeast(0), 0, 0)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            if (rail) setPadding(Theme.dp(this@MainActivity, 5), Theme.dp(this@MainActivity, 16),
+                Theme.dp(this@MainActivity, 5), Theme.dp(this@MainActivity, 16))
+            else setPadding(0, (m.safeV - Theme.dp(this@MainActivity, 11)).coerceAtLeast(0), 0, 0)
+            layoutParams = LinearLayout.LayoutParams(match, if (rail) match else wrapContent)
         }
         val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            orientation = if (rail) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+            gravity = if (rail) Gravity.CENTER_HORIZONTAL else Gravity.CENTER_VERTICAL
             clipChildren = false
             clipToPadding = false
-            setPadding(m.pageH, Theme.dp(this@MainActivity, 11), m.pageH, Theme.dp(this@MainActivity, 9))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Theme.dp(this@MainActivity, 64))
+            if (rail) setPadding(Theme.dp(this@MainActivity, 3), Theme.dp(this@MainActivity, 10),
+                Theme.dp(this@MainActivity, 3), Theme.dp(this@MainActivity, 8))
+            else setPadding(m.pageH, Theme.dp(this@MainActivity, 11), m.pageH, Theme.dp(this@MainActivity, 9))
+            layoutParams = LinearLayout.LayoutParams(match, if (rail) match else Theme.dp(this@MainActivity, 64))
+            if (rail) background = Theme.box(Theme.surfaceTint(190), Theme.LINE_2, radiusDp = 16, ctx = this@MainActivity)
         }
 
         val logo = PandaLogoView(this).apply {
             val sz = Theme.dp(this@MainActivity, 27)
-            layoutParams = LinearLayout.LayoutParams(sz, sz).apply { rightMargin = Theme.dp(this@MainActivity, 9) }
+            layoutParams = LinearLayout.LayoutParams(sz, sz).apply {
+                if (rail) bottomMargin = Theme.dp(this@MainActivity, 11)
+                else rightMargin = Theme.dp(this@MainActivity, 9)
+            }
         }
         val brand = Theme.label(this, Copy.App.NAME, sp = 18.5f, color = Theme.PAPER_100, bold = true).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -315,29 +329,31 @@ class MainActivity : Activity(), Navigator {
             }
         }
         bar.addView(logo)
-        bar.addView(brand)
+        if (!rail) bar.addView(brand)
 
-        // Native TV OS floating capsule dock for primary navigation tabs
+        // Arctic uses a vertical remote-friendly dock; Panda retains the horizontal dock.
         navDock = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            orientation = if (rail) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+            gravity = if (rail) Gravity.CENTER_HORIZONTAL else Gravity.CENTER_VERTICAL
             clipChildren = false
             clipToPadding = false
             val pad = Theme.dp(this@MainActivity, 4)
             setPadding(pad, pad, pad, pad)
-            background = Theme.box(Theme.INK_900, Theme.LINE, radiusDp = 999, ctx = this@MainActivity)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            background = if (rail) null else Theme.box(Theme.INK_900, Theme.LINE, radiusDp = 999, ctx = this@MainActivity)
+            layoutParams = LinearLayout.LayoutParams(if (rail) match else wrapContent, wrapContent)
         }
 
         fun addTab(key: String, label: String, last: Boolean = false, onClick: () -> Unit) {
             val pill = Theme.navPill(this, label).apply {
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                layoutParams = if (rail) railItem() else LinearLayout.LayoutParams(wrapContent, wrapContent).apply {
                     if (!last) rightMargin = Theme.dp(this@MainActivity, 2)
                 }
+                if (rail) setPadding(0, 0, 0, 0)
                 setOnClickListener { onClick() }
                 setOnKeyListener { _, code, event ->
                     val screen = stack.lastOrNull()
-                    if (event.action != KeyEvent.ACTION_DOWN || code != KeyEvent.KEYCODE_DPAD_DOWN ||
+                    val enter = if (rail) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_DOWN
+                    if (event.action != KeyEvent.ACTION_DOWN || code != enter ||
                         stack.size != 1 || screen?.activeTab != key
                     ) return@setOnKeyListener false
                     if (screen is HomeScreen) {
@@ -364,7 +380,9 @@ class MainActivity : Activity(), Navigator {
         addTab("me", Copy.Nav.ME, last = true) { openMe() }
         bar.addView(navDock)
 
-        bar.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
+        bar.addView(View(this).apply {
+            layoutParams = if (rail) LinearLayout.LayoutParams(1, 0, 1f) else LinearLayout.LayoutParams(0, 1, 1f)
+        })
 
         val tvBoxBtn = Theme.pillButton(this, "线路", icon = TvIcon.LINE, padH = 12, padV = 7, sp = 13f).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -380,6 +398,15 @@ class MainActivity : Activity(), Navigator {
         }
         val settingsBtn = Theme.pillButton(this, Copy.Nav.SETTINGS, icon = TvIcon.SETTINGS, padH = 13, padV = 7, sp = 13f).apply {
             setOnClickListener { openSettings() }
+        }
+        if (rail) {
+            for (btn in listOf(tvBoxBtn, searchBtn, settingsBtn)) {
+                btn.layoutParams = railItem()
+                btn.setPadding(Theme.dp(this, 3), 0, Theme.dp(this, 3), 0)
+                for (i in 0 until btn.childCount) {
+                    (btn.getChildAt(i) as? TextView)?.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, Theme.sp(this, 11.5f).toFloat())
+                }
+            }
         }
         bar.addView(tvBoxBtn)
         bar.addView(searchBtn)
@@ -447,10 +474,12 @@ class MainActivity : Activity(), Navigator {
         topBarWrap.visibility = if (screen.showTopBar) View.VISIBLE else View.GONE
         val m = Theme.metrics(this)
         val barHeight = Theme.dp(this, 64) + (m.safeV - Theme.dp(this, 11)).coerceAtLeast(0)
-        val margin = if (screen.showTopBar && screen !is HomeScreen) barHeight else 0
+        val margin = if (!Theme.isArctic && screen.showTopBar && screen !is HomeScreen) barHeight else 0
+        val railMargin = if (Theme.isArctic && screen.showTopBar) Theme.railWidth(this) else 0
         val lp = contentFrame.layoutParams as FrameLayout.LayoutParams
-        if (lp.topMargin != margin) {
+        if (lp.topMargin != margin || lp.leftMargin != railMargin) {
             lp.topMargin = margin
+            lp.leftMargin = railMargin
             contentFrame.layoutParams = lp
         }
         setChromeFloating(screen is HomeScreen)
@@ -464,8 +493,8 @@ class MainActivity : Activity(), Navigator {
     private fun setChromeFloating(floating: Boolean) {
         if (floatingChrome == floating) return
         floatingChrome = floating
-        topBarWrap.setBackgroundColor(if (floating) android.graphics.Color.TRANSPARENT else Theme.INK_950)
-        navDock.background = Theme.box(if (floating) Theme.surfaceTint(211) else Theme.INK_900,
+        topBarWrap.setBackgroundColor(if (floating || Theme.isArctic) android.graphics.Color.TRANSPARENT else Theme.INK_950)
+        navDock.background = if (Theme.isArctic) null else Theme.box(if (floating) Theme.surfaceTint(150) else Theme.INK_900,
             Theme.LINE, radiusDp = 999, ctx = this)
     }
 
@@ -512,6 +541,12 @@ class MainActivity : Activity(), Navigator {
             val pill = Theme.navPill(this, Copy.Nav.LIVE).apply {
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     rightMargin = Theme.dp(this@MainActivity, 2)
+                }
+                if (Theme.isArctic) {
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Theme.dp(this@MainActivity, 32)).apply {
+                        bottomMargin = Theme.dp(this@MainActivity, 2)
+                    }
+                    setPadding(0, 0, 0, 0)
                 }
                 setOnClickListener { openLive() }
             }
