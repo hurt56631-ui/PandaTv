@@ -29,6 +29,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import app.panda.tv.net.PublicNetwork
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -361,7 +362,7 @@ class DoubanDataSource(
             lists[name] = rows
             if (rows.isNotEmpty() && name == "movieRank") {
                 heroBackdropJobs[name] = async(Dispatchers.IO) {
-                    enrichHeroBackdrops(rows, 5, "movie")
+                    enrichHeroBackdrops(rows, 10, "movie")
                 }
             }
             // Publish on the caller's context in receive order. The final return contains all replies.
@@ -384,8 +385,11 @@ class DoubanDataSource(
     private fun buildFeed(lists: Map<String, List<MediaItem>>, heroMovies: List<MediaItem>): HomeFeed {
         val tv = lists["tv"] ?: emptyList()
         val movies = lists["movies"] ?: emptyList()
+        // Stable for the entire local day and across partial Home updates.
+        val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).format(java.util.Date())
         val hero = lists["movieRank"].orEmpty()
-            .filter { it.poster != null || it.backdrop != null }.distinctBy { it.id }.take(5)
+            .filter { it.poster != null || it.backdrop != null }.distinctBy { it.id }
+            .take(10).shuffled(kotlin.random.Random(day.hashCode()))
         val boards = listOf(
             RankBoard(Copy.Data.RANK_TV, MediaType.TV, lists["tvRank"] ?: emptyList()),
             RankBoard(Copy.Data.RANK_MOVIE, MediaType.MOVIE, lists["movieRank"].orEmpty().take(5)),
@@ -477,7 +481,7 @@ class DoubanDataSource(
     }
 
     /** Optional shelves have a separate cache and never delay normal Home loading. */
-    suspend fun dailyCollections(onCached: ((List<DailyCollection>) -> Unit)? = null): List<DailyCollection> =
+    suspend fun dailyCollections(force: Boolean = false, onCached: ((List<DailyCollection>) -> Unit)? = null): List<DailyCollection> =
         withContext(Dispatchers.IO) {
             collectionMutex.withLock {
                 if (!collectionLoaded) {
@@ -487,11 +491,11 @@ class DoubanDataSource(
                 val now = System.currentTimeMillis()
                 val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).format(java.util.Date(now))
                 val old = collectionState
-                if (old != null && old.day == day && old.rows.size >= 3) return@withLock old.rows
+                if (!force && old != null && old.day == day && old.rows.size >= 6) return@withLock old.rows
                 if (old != null) onCached?.invoke(old.rows)
-                if (now < collectionRetryAt) return@withLock old?.rows.orEmpty()
-                // Do not hammer the upstream when the device is offline or a list is unavailable.
-                collectionRetryAt = now + 30 * 60_000L
+                if (!force && now < collectionRetryAt) return@withLock old?.rows.orEmpty()
+                // Set retry time after the attempt settles, not on entry. Leaving Home
+                // while loading must not prevent its next visit from loading collections.
                 val popular = try {
                     val (html, finalUrl) = PublicNetwork.getText("https://movie.douban.com/",
                         headers = mapOf("User-Agent" to PublicNetwork.USER_AGENT, "Accept" to "text/html"),
@@ -505,23 +509,36 @@ class DoubanDataSource(
                     throw cancelled
                 } catch (_: Exception) { emptyList() }
                 val random = kotlin.random.Random(day.hashCode())
-                val choices = (popular.shuffled(random).take(4) + DoubanCollections.presets.shuffled(random).take(4))
-                    .distinctBy { it.key }
+                val choices = (popular.shuffled(random).take(6) + DoubanCollections.presets.shuffled(random))
+                    .distinctBy { it.key }.take(14)
                 val rows = ArrayList<DailyCollection>()
-                for (spec in choices) {
-                    if (rows.size == 3) break
+                // Publish settled pairs as they arrive. Keep at most two list calls in flight.
+                for (batch in choices.chunked(2)) {
+                    if (rows.size >= 8) break
                     currentCoroutineContext().ensureActive()
-                    try {
-                        val page = collectionPage(spec, 0)
-                        if (page.items.size >= 3) rows.add(DailyCollection(spec, page.items))
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (e: Exception) { diagnostic("collection:"+spec.key, e) }
+                    val loaded = supervisorScope {
+                        batch.map { spec ->
+                            async {
+                                try {
+                                    val page = withTimeoutOrNull(15_000L) { collectionPage(spec, 0) }
+                                    page?.items?.takeIf { it.size >= 3 }?.let { DailyCollection(spec, it) }
+                                } catch (cancelled: CancellationException) { throw cancelled }
+                                catch (e: Exception) { diagnostic("collection:" + spec.key, e); null }
+                            }
+                        }.mapNotNull { it.await() }
+                    }
+                    rows.addAll(loaded)
+                    if (loaded.isNotEmpty()) {
+                        val partial = (rows + old?.rows.orEmpty()).distinctBy { it.spec.key }.take(8)
+                        onCached?.invoke(partial)
+                        // Keep a usable partial snapshot even if the user navigates away.
+                        collectionState = CollectionSnapshot("", partial)
+                    }
                 }
+                collectionRetryAt = System.currentTimeMillis() + 10 * 60_000L
                 if (rows.isEmpty()) return@withLock old?.rows.orEmpty()
-                // Retain usable stale lists if a partial refresh cannot fill all three slots.
-                val complete = (rows + old?.rows.orEmpty()).distinctBy { it.spec.key }.take(3)
-                val snapshot = CollectionSnapshot(if (rows.size == 3) day else "", complete)
+                val complete = (rows + old?.rows.orEmpty()).distinctBy { it.spec.key }.take(8)
+                val snapshot = CollectionSnapshot(if (rows.size >= 6) day else "", complete)
                 collectionState = snapshot
                 saveCollectionSnapshot(snapshot)
                 complete
@@ -592,7 +609,7 @@ class DoubanDataSource(
             if (!file.isFile || file.length() > 256 * 1024) return null
             val raw = Json.parseObject(file.readText(Charsets.UTF_8))
             store.ensureLoaded()
-            val rows = Json.list(raw["rows"]).take(3).mapNotNull { v ->
+            val rows = Json.list(raw["rows"]).take(8).mapNotNull { v ->
                 val row = Json.row(v)
                 val id = Json.text(row["id"]) ?: return@mapNotNull null
                 val title = Json.text(row["title"]) ?: return@mapNotNull null
