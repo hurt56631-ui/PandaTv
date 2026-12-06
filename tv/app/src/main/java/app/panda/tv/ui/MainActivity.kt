@@ -718,7 +718,9 @@ class MainActivity : Activity(), Navigator {
                     val target = prev.lastFocused
                     if (target != null && (target in launchers.values || target in navPills.values) && target.isShown) target.requestFocus()
                     else if (prev.pendingFocus != null) prev.restoreRouteFocus()
-                    else if (!prev.restoreContentFocus() && prev.view.findFocus() == null) focusTopBar()
+                    else if (!prev.restoreContentFocus() && prev.view.findFocus() == null) {
+                        if (Theme.isArctic) focusScreenContent(prev) else focusTopBar()
+                    }
                 } finally {
                     rememberFocusChanges = true
                 }
@@ -857,7 +859,10 @@ class MainActivity : Activity(), Navigator {
         screen.rememberContentFocus(railReturnFocus)
         setRailOpen(true)
         val key = screen.chromeFocusKey
-        (launchers[key] ?: navPills[key] ?: navPills["home"])?.requestFocus()
+        if ((launchers[key] ?: navPills[key] ?: navPills["home"])?.requestFocus() != true) {
+            setRailOpen(false)
+            return false
+        }
         return true
     }
 
@@ -878,7 +883,8 @@ class MainActivity : Activity(), Navigator {
         val screen = stack.lastOrNull() ?: return false
         if (!screen.showTopBar || !screen.allowsRailNavigation()) return false
         if (railOpen) {
-            if (event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT || event.keyCode == KeyEvent.KEYCODE_BACK) return returnFromRail()
+            if (event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) return returnFromRail()
+            // Let Activity.onBackPressed handle Back once, on key release.
             // Prevent vertical focus from wandering from the first/last menu item into content.
             if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP || event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
                 val focus = currentFocus ?: return true
