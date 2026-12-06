@@ -13,6 +13,9 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import app.panda.tv.PandaTvApp
+import app.panda.tv.data.DoubanCollections
+import app.panda.tv.data.DoubanCollection
+import app.panda.tv.model.MediaItem
 import app.panda.tv.model.Copy
 import app.panda.tv.model.MediaType
 import app.panda.tv.model.Rules
@@ -171,6 +174,12 @@ class MainActivity : Activity(), Navigator {
                     replaceRoot("live") { LiveScreen(this, this, route) }
                 }
                 i == 0 -> return false
+                key == "collection" -> {
+                    val collectionId = route.getString("id") ?: break
+                    val user = route.getBoolean("user")
+                    if (!DoubanCollections.valid(collectionId, user)) break
+                    openCollection(DoubanCollection(collectionId, route.getString("title") ?: "豆瓣片单", user))
+                }
                 key == "detail" -> pushScreen(DetailScreen(this, this, route.getString("id") ?: break, route))
                 key == "person" -> openPerson(route.getString("id") ?: break, route.getString("name"), route.getString("photo"))
                 key == "search" -> pushScreen(SearchScreen(this, this, route))
@@ -541,6 +550,10 @@ class MainActivity : Activity(), Navigator {
         if (app.userStore.recovery().needed) { openRecovery(); return }
         if (stack.lastOrNull() is CloudDriveScreen) return
         pushScreen(CloudDriveScreen(this, this))
+    }
+
+    override fun openCollection(spec: DoubanCollection, initial: List<MediaItem>) {
+        pushScreen(CollectionScreen(this, this, spec, initial))
     }
 
     override fun openDetail(id: String) {
