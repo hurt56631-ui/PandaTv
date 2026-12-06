@@ -4,6 +4,7 @@ import android.app.Application
 import android.system.Os
 import android.util.Log
 import app.panda.tv.data.DoubanDataSource
+import app.panda.tv.data.TmdbArtwork
 import app.panda.tv.data.TitleSearchIndex
 import app.panda.tv.image.ImageLoader
 import app.panda.tv.net.TlsCompat
@@ -41,6 +42,8 @@ class PandaTvApp : Application() {
     var sourceHealth: SourceHealthStore? = null
         private set
     var ruleCalibration: RuleCalibration? = null
+        private set
+    lateinit var artwork: TmdbArtwork
         private set
     lateinit var images: ImageLoader
         private set
@@ -97,7 +100,8 @@ class PandaTvApp : Application() {
             Log.i("PandaTV", "[source] $src (${ms}ms): $reason")
         }
         tvBox.onActiveRouteChanged = { playback.invalidateCaches() }
-        images = ImageLoader(this)
+        artwork = TmdbArtwork(this)
+        images = ImageLoader(this, artwork)
     }
 
     fun flushAll() {
