@@ -39,33 +39,39 @@ import app.panda.tv.model.MediaItem
 import app.panda.tv.model.Rules
 import kotlin.math.roundToInt
 
-object Theme {
-    const val INK_950 = 0xFF0E0D0B.toInt()
-    const val INK_900 = 0xFF151412.toInt()
-    const val INK_850 = 0xFF1D1C19.toInt()
-    const val INK_800 = 0xFF262421.toInt()
-    const val INK_700 = 0xFF35322F.toInt()
+/** Shared native TV widgets with separate browsing and cinema palettes. */
+open class TvTheme {
+    protected var lightMode = false
+    val isLight: Boolean get() = lightMode
+    private fun color(dark: Int, light: Int): Int = if (lightMode) light else dark
 
-    const val PAPER_100 = 0xFFEFEAE2.toInt()
-    const val PAPER_50 = 0xFFFCFAF6.toInt()
-    const val PAPER_70 = 0xB3EFEAE2.toInt()
-    const val PAPER_52 = 0x85EFEAE2.toInt()
-    const val PAPER_32 = 0x52EFEAE2.toInt()
+    fun surfaceTint(alpha: Int): Int = (INK_950 and 0x00FFFFFF) or (alpha.coerceIn(0, 255) shl 24)
+    val INK_950: Int get() = color(0xFF0E0D0B.toInt(), 0xFFF5F2EC.toInt())
+    val INK_900: Int get() = color(0xFF151412.toInt(), 0xFFFFFCF7.toInt())
+    val INK_850: Int get() = color(0xFF1D1C19.toInt(), 0xFFEAE5DC.toInt())
+    val INK_800: Int get() = color(0xFF262421.toInt(), 0xFFDED8CF.toInt())
+    val INK_700: Int get() = color(0xFF35322F.toInt(), 0xFFC9C2B8.toInt())
 
-    const val LINE = 0x14EFEAE2
-    const val LINE_2 = 0x29EFEAE2
-    const val FILL = 0x12EFEAE2
-    const val FILL_2 = 0x22EFEAE2
+    val PAPER_100: Int get() = color(0xFFEFEAE2.toInt(), 0xFF211F1B.toInt())
+    val PAPER_50: Int get() = color(0xFFFCFAF6.toInt(), 0xFF0F0E0C.toInt())
+    val PAPER_70: Int get() = color(0xB3EFEAE2.toInt(), 0xB3211F1B.toInt())
+    val PAPER_52: Int get() = color(0x85EFEAE2.toInt(), 0x85211F1B.toInt())
+    val PAPER_32: Int get() = color(0x52EFEAE2.toInt(), 0x52211F1B.toInt())
 
-    const val BAMBOO_400 = 0xFF79D4A1.toInt()
-    const val BAMBOO_300 = 0xFFA5E6BF.toInt()
-    const val BAMBOO_SOFT = 0x2479D4A1
-    const val BAMBOO_LINE = 0x5979D4A1
-    const val AMBER_400 = 0xFFF4BD62.toInt()
-    const val CINNABAR_400 = 0xFFF3705E.toInt()
-    const val CINNABAR_SOFT = 0x24F3705E
-    const val SCRIM = 0xA80E0D0B.toInt()
-    const val GLASS_STRONG = 0xEB141311.toInt()
+    val LINE: Int get() = color(0x14EFEAE2.toInt(), 0x14211F1B.toInt())
+    val LINE_2: Int get() = color(0x29EFEAE2.toInt(), 0x29211F1B.toInt())
+    val FILL: Int get() = color(0x12EFEAE2.toInt(), 0x12211F1B.toInt())
+    val FILL_2: Int get() = color(0x22EFEAE2.toInt(), 0x22211F1B.toInt())
+
+    val BAMBOO_400: Int get() = color(0xFF79D4A1.toInt(), 0xFF23754C.toInt())
+    val BAMBOO_300: Int get() = color(0xFFA5E6BF.toInt(), 0xFF175E3A.toInt())
+    val BAMBOO_SOFT: Int get() = color(0x2479D4A1.toInt(), 0x1823754C.toInt())
+    val BAMBOO_LINE: Int get() = color(0x5979D4A1.toInt(), 0x5923754C.toInt())
+    val AMBER_400: Int get() = color(0xFFF4BD62.toInt(), 0xFF98600B.toInt())
+    val CINNABAR_400: Int get() = color(0xFFF3705E.toInt(), 0xFFAE3629.toInt())
+    val CINNABAR_SOFT: Int get() = color(0x24F3705E.toInt(), 0x24AE3629.toInt())
+    val SCRIM: Int get() = color(0xA80E0D0B.toInt(), 0x990E0D0B.toInt())
+    val GLASS_STRONG: Int get() = color(0xEB141311.toInt(), 0xF5FFFCF7.toInt())
 
     val decelerate = DecelerateInterpolator(1.8f)
     private var lastFocusChangeMs = 0L
@@ -92,44 +98,8 @@ object Theme {
         return minOf(w / 960f, h / 540f)
     }
 
-    class Metrics(ctx: Context) {
-        val dm = ctx.resources.displayMetrics
-        val screenW: Int = maxOf(dm.widthPixels, dm.heightPixels)
-        val screenH: Int = minOf(dm.widthPixels, dm.heightPixels)
-        val safeV: Int = (screenH * 0.053f).roundToInt()
+    fun metrics(ctx: Context): Theme.Metrics = Theme.Metrics(ctx)
 
-
-        val pageH: Int = (screenW * 0.053f).roundToInt().coerceAtLeast(dp(ctx, 32))
-        val innerW: Int = (screenW - pageH * 2).coerceAtLeast(dp(ctx, 560))
-
-        val gridGapH: Int = dp(ctx, 16)
-        val gridGapV: Int = dp(ctx, 22)
-        val wideGapH: Int = dp(ctx, 18)
-
-        val cardPadH: Int = dp(ctx, 7)
-        val cardPadTop: Int = dp(ctx, 7)
-        val cardPadBottom: Int = dp(ctx, 10)
-
-        /** Exact 6-column poster card outer width guaranteed to fit 100% inside innerW without overflow. */
-        val posterCardW: Int = ((innerW - gridGapH * 5) / 6).coerceAtLeast(1)
-        val posterImgW: Int = (posterCardW - cardPadH * 2).coerceAtLeast(1)
-        val posterImgH: Int = posterImgW * 3 / 2
-
-        /** Exact 4-column widescreen card outer width for Continue Watching, History, Variety & Documentary. */
-        val wideCardW: Int = ((innerW - wideGapH * 3) / 4).coerceAtLeast(1)
-        val wideImgW: Int = (wideCardW - cardPadH * 2).coerceAtLeast(1)
-        val wideImgH: Int = wideImgW * 9 / 16
-
-        val rowFocusInset: Int = dp(ctx, 8)
-        val rowPadV: Int = dp(ctx, 8)
-        private val textBlockPx: Int = sp(ctx, 21f) + sp(ctx, 18f) + dp(ctx, 16)
-        private val focusAllowancePx: Int = dp(ctx, 10)
-
-        val posterRowH: Int = rowPadV * 2 + cardPadTop + posterImgH + textBlockPx + cardPadBottom + focusAllowancePx
-        val wideRowH: Int = rowPadV * 2 + cardPadTop + wideImgH + textBlockPx + cardPadBottom + focusAllowancePx
-    }
-
-    fun metrics(ctx: Context): Metrics = Metrics(ctx)
 
     fun dp(ctx: Context, value: Int): Int =
         (value * unit(ctx)).roundToInt()
@@ -662,6 +632,64 @@ object Theme {
     }
 }
 
+/** Browse theme preference is loaded before the activity constructs any views. */
+object Theme : TvTheme() {
+    private const val PREFS = "tv-appearance"
+    private const val LIGHT = "light"
+
+    fun loadAppearance(ctx: Context) {
+        lightMode = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(LIGHT, false)
+    }
+
+    fun toggleAppearance(ctx: Context) {
+        val activity = ctx as? android.app.Activity ?: return
+        activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean(LIGHT, !isLight).apply()
+        // Recreate instead of recoloring cached views; navigation and focus are saved by MainActivity.
+        activity.recreate()
+    }
+
+    class Metrics(ctx: Context) {
+        val dm = ctx.resources.displayMetrics
+        val screenW: Int = maxOf(dm.widthPixels, dm.heightPixels)
+        val screenH: Int = minOf(dm.widthPixels, dm.heightPixels)
+        val safeV: Int = (screenH * 0.053f).roundToInt()
+
+
+        val pageH: Int = (screenW * 0.053f).roundToInt().coerceAtLeast(Theme.dp(ctx, 32))
+        val innerW: Int = (screenW - pageH * 2).coerceAtLeast(Theme.dp(ctx, 560))
+
+        val gridGapH: Int = Theme.dp(ctx, 16)
+        val gridGapV: Int = Theme.dp(ctx, 22)
+        val wideGapH: Int = Theme.dp(ctx, 18)
+
+        val cardPadH: Int = Theme.dp(ctx, 7)
+        val cardPadTop: Int = Theme.dp(ctx, 7)
+        val cardPadBottom: Int = Theme.dp(ctx, 10)
+
+        /** Exact 6-column poster card outer width guaranteed to fit 100% inside innerW without overflow. */
+        val posterCardW: Int = ((innerW - gridGapH * 5) / 6).coerceAtLeast(1)
+        val posterImgW: Int = (posterCardW - cardPadH * 2).coerceAtLeast(1)
+        val posterImgH: Int = posterImgW * 3 / 2
+
+        /** Exact 4-column widescreen card outer width for Continue Watching, History, Variety & Documentary. */
+        val wideCardW: Int = ((innerW - wideGapH * 3) / 4).coerceAtLeast(1)
+        val wideImgW: Int = (wideCardW - cardPadH * 2).coerceAtLeast(1)
+        val wideImgH: Int = wideImgW * 9 / 16
+
+        val rowFocusInset: Int = Theme.dp(ctx, 8)
+        val rowPadV: Int = Theme.dp(ctx, 8)
+        private val textBlockPx: Int = Theme.sp(ctx, 21f) + Theme.sp(ctx, 18f) + Theme.dp(ctx, 16)
+        private val focusAllowancePx: Int = Theme.dp(ctx, 10)
+
+        val posterRowH: Int = rowPadV * 2 + cardPadTop + posterImgH + textBlockPx + cardPadBottom + focusAllowancePx
+        val wideRowH: Int = rowPadV * 2 + cardPadTop + wideImgH + textBlockPx + cardPadBottom + focusAllowancePx
+    }
+}
+
+/** Video controls and over-image labels stay dark in both browsing themes. */
+object CinemaTheme : TvTheme()
+
 private class HeaderFirstLinearLayout(ctx: Context) : LinearLayout(ctx) {
     init {
         orientation = VERTICAL
@@ -781,10 +809,10 @@ class MediaCardView(ctx: Context, private val wide: Boolean) : LinearLayout(ctx)
         scoreBadge.apply {
             Theme.applyTypeface(this, bold = true)
             setTextSize(TypedValue.COMPLEX_UNIT_PX, 11f * Theme.unit(ctx))
-            setTextColor(Theme.AMBER_400)
+            setTextColor(CinemaTheme.AMBER_400)
             visibility = View.INVISIBLE
             setPadding(Theme.dp(ctx, 6), Theme.dp(ctx, 2), Theme.dp(ctx, 6), Theme.dp(ctx, 2))
-            background = Theme.box(0xD90E0D0B.toInt(), Theme.LINE, radiusDp = 6, ctx = ctx)
+            background = Theme.box(0xD90E0D0B.toInt(), CinemaTheme.LINE, radiusDp = 6, ctx = ctx)
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply {
                 setMargins(0, Theme.dp(ctx, 7), Theme.dp(ctx, 7), 0)
             }
@@ -794,7 +822,7 @@ class MediaCardView(ctx: Context, private val wide: Boolean) : LinearLayout(ctx)
         statusBadge.apply {
             Theme.applyTypeface(this)
             setTextSize(TypedValue.COMPLEX_UNIT_PX, 10.5f * Theme.unit(ctx))
-            setTextColor(Theme.PAPER_70)
+            setTextColor(CinemaTheme.PAPER_70)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             maxWidth = (imgWidth - Theme.dp(ctx, 16)).coerceAtLeast(Theme.dp(ctx, 48))
@@ -809,7 +837,7 @@ class MediaCardView(ctx: Context, private val wide: Boolean) : LinearLayout(ctx)
 
         progressBox.apply {
             visibility = View.INVISIBLE
-            background = Theme.box(0x770E0D0B, Theme.LINE, radiusDp = 99, ctx = ctx)
+            background = Theme.box(0x770E0D0B, CinemaTheme.LINE, radiusDp = 99, ctx = ctx)
             val barH = Theme.dp(ctx, 4)
             val inset = Theme.dp(ctx, 8)
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, barH, Gravity.BOTTOM).apply {
@@ -817,7 +845,7 @@ class MediaCardView(ctx: Context, private val wide: Boolean) : LinearLayout(ctx)
             }
         }
         progressFill.apply {
-            background = Theme.box(Theme.BAMBOO_400, 0, radiusDp = 99, ctx = ctx)
+            background = Theme.box(CinemaTheme.BAMBOO_400, 0, radiusDp = 99, ctx = ctx)
             layoutParams = FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START)
         }
         progressBox.addView(progressFill)
